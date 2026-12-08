@@ -195,174 +195,283 @@ export function formatFrequenciesCsvBlob(
   return new Blob([content], { type: 'text/csv;charset=utf-8' });
 }
 
+function stripIllegalXmlChars(s: string): string {
+  // XML 1.0 forbids control characters 0x00-0x08, 0x0B, 0x0C, 0x0E-0x1F, and 0xFFFE/0xFFFF
+  // eslint-disable-next-line no-control-regex
+  return s.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g, '');
+}
+
 function escapeXml(s: string): string {
-  return s
+  return stripIllegalXmlChars(s)
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
 }
 
 function colLetter(idx: number): string {
-  return String.fromCharCode(65 + idx);
+  let n = idx + 1;
+  let out = '';
+  while (n > 0) {
+    const rem = (n - 1) % 26;
+    out = String.fromCharCode(65 + rem) + out;
+    n = Math.floor((n - 1) / 26);
+  }
+  return out;
 }
 
+function formatXlsxNumeric(value: number, decimals: number): string | null {
+  if (!Number.isFinite(value)) return null;
+  const rounded = Number(value.toFixed(decimals));
+  if (!Number.isFinite(rounded)) return null;
+  if (rounded === 0) return '0';
+  if (decimals <= 0) return String(Math.round(rounded));
+  return rounded.toFixed(decimals).replace(/(\.\d*?[1-9])0+$/, '$1').replace(/\.0+$/, '');
+}
+
+type XlsxCellInput =
+  | { kind: 'text'; value: string; style?: number }
+  | { kind: 'num'; value: number; decimals?: number; style?: number }
+  | { kind: 'empty'; style?: number };
+
 /**
- * Generates a standards-compliant binary OOXML Excel workbook (.xlsx) using JSZip.
- * Stores true numeric cells (locale-independent in Excel, LibreOffice, Google Sheets)
- * with styled header row, column widths, and an imaginary-mode summary header.
+ * Builds a strict ECMA-376 OOXML Excel workbook (.xlsx) using JSZip with a proper
+ * sharedStrings.xml table, dimension/sheetViews elements, and finite-number guards
+ * so Microsoft Excel opens the file cleanly without recovery warnings.
  */
-export async function generateFrequenciesXlsxBlob(
-  modes: VibrationalMode[],
-  moleculeName: string,
-  methodLabel?: string
-): Promise<Blob> {
+async function buildSimpleXlsxBlob(options: {
+  sheetName: string;
+  colWidths: number[];
+  rows: XlsxCellInput[][];
+  highlightFontRgb: string;
+  highlightFillRgb: string;
+}): Promise<Blob> {
+  const { sheetName, colWidths, rows, highlightFontRgb, highlightFillRgb } = options;
   const zip = new JSZip();
 
-  const severeImag = modes.filter((m) => m.freqCm1 < -50);
-  const minorImag = modes.filter((m) => m.isImaginary && m.freqCm1 >= -50);
+  const safeSheetName = stripIllegalXmlChars(sheetName)
+    .replace(/[:\\/?*[\]]+/g, ' ')
+    .trim()
+    .slice(0, 31) || 'Sheet1';
 
-  const rowsXml: string[] = [];
-  let rIdx = 1;
+  // Deduplicated shared strings table (t="s")
+  const sharedStrings: string[] = [];
+  const sharedMap = new Map<string, number>();
+  let totalStringRefs = 0;
 
-  const addTextRow = (cells: string[], styleIdx = 0) => {
-    const xml = cells
-      .map(
-        (val, c) =>
-          `<c r="${colLetter(c)}${rIdx}" t="inlineStr" s="${styleIdx}"><is><t>${escapeXml(val)}</t></is></c>`
-      )
-      .join('');
-    rowsXml.push(`<row r="${rIdx}">${xml}</row>`);
-    rIdx++;
+  const internString = (raw: string): number => {
+    const cleaned = stripIllegalXmlChars(String(raw ?? '')).slice(0, 32767);
+    totalStringRefs++;
+    const existing = sharedMap.get(cleaned);
+    if (existing !== undefined) return existing;
+    const idx = sharedStrings.length;
+    sharedStrings.push(cleaned);
+    sharedMap.set(cleaned, idx);
+    return idx;
   };
 
-  addTextRow([`OrcaView — Колебательные частоты: ${moleculeName}`], 1);
-  if (methodLabel) {
-    addTextRow([`Метод: ${methodLabel}`], 0);
-  }
-  addTextRow(
-    [
-      severeImag.length > 0
-        ? `ВНИМАНИЕ: обнаружено мнимых частот (< -50 см⁻¹): ${severeImag.length} (${severeImag.map((m) => m.freqCm1.toFixed(1)).join(', ')} см⁻¹)`
-        : minorImag.length > 0
-        ? `Значимых мнимых частот (< -50 см⁻¹) нет; мелких отрицательных: ${minorImag.length}`
-        : 'Мнимых частот не обнаружено (минимум ППЭ)',
-    ],
-    severeImag.length > 0 ? 3 : 0
-  );
-  rIdx++; // blank row
+  const rowsXml: string[] = [];
+  let maxColIdx = Math.max(0, colWidths.length - 1);
 
-  // Table header
-  addTextRow(
-    ['Мода', 'Частота (см⁻¹)', 'Int (км/моль)', 'ε (л/(моль·см))', 'T² (a.u.)', 'Статус'],
-    2
-  );
+  for (let r = 0; r < rows.length; r++) {
+    const rowCells = rows[r];
+    if (!rowCells || rowCells.length === 0) continue;
+    const rNum = r + 1;
+    const cellParts: string[] = [];
 
-  // Numeric data rows
-  for (const m of modes) {
-    const st = m.freqCm1 < -50 ? 3 : 0;
-    rowsXml.push(
-      `<row r="${rIdx}">` +
-        `<c r="A${rIdx}" s="${st}"><v>${m.mode}</v></c>` +
-        `<c r="B${rIdx}" s="${st}"><v>${m.freqCm1.toFixed(2)}</v></c>` +
-        `<c r="C${rIdx}" s="${st}"><v>${m.intensityKmMol.toFixed(2)}</v></c>` +
-        `<c r="D${rIdx}" s="${st}"><v>${m.eps.toFixed(4)}</v></c>` +
-        `<c r="E${rIdx}" s="${st}"><v>${m.tSquared.toFixed(6)}</v></c>` +
-        `<c r="F${rIdx}" t="inlineStr" s="${st}"><is><t>${escapeXml(modeStatusLabel(m))}</t></is></c>` +
-        `</row>`
-    );
-    rIdx++;
+    for (let c = 0; c < rowCells.length; c++) {
+      const cell = rowCells[c];
+      if (c > maxColIdx) maxColIdx = c;
+      const ref = `${colLetter(c)}${rNum}`;
+      const st = cell.style ?? 0;
+
+      if (cell.kind === 'text') {
+        const sIdx = internString(cell.value);
+        cellParts.push(`<c r="${ref}" s="${st}" t="s"><v>${sIdx}</v></c>`);
+      } else if (cell.kind === 'num') {
+        const formatted = formatXlsxNumeric(cell.value, cell.decimals ?? 4);
+        if (formatted !== null) {
+          cellParts.push(`<c r="${ref}" s="${st}" t="n"><v>${formatted}</v></c>`);
+        } else if (st !== 0) {
+          cellParts.push(`<c r="${ref}" s="${st}"/>`);
+        }
+      } else if (st !== 0) {
+        cellParts.push(`<c r="${ref}" s="${st}"/>`);
+      }
+    }
+
+    if (cellParts.length > 0) {
+      rowsXml.push(`<row r="${rNum}">${cellParts.join('')}</row>`);
+    }
   }
 
-  const sheetXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
-  <cols>
-    <col min="1" max="1" width="9" customWidth="1"/>
-    <col min="2" max="2" width="17" customWidth="1"/>
-    <col min="3" max="3" width="16" customWidth="1"/>
-    <col min="4" max="4" width="18" customWidth="1"/>
-    <col min="5" max="5" width="14" customWidth="1"/>
-    <col min="6" max="6" width="18" customWidth="1"/>
-  </cols>
-  <sheetData>
-    ${rowsXml.join('\n    ')}
-  </sheetData>
-</worksheet>`;
+  const maxRowNum = Math.max(1, rows.length);
+  const dimensionRef = `A1:${colLetter(maxColIdx)}${maxRowNum}`;
 
-  const stylesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
-  <fonts count="4">
-    <font><sz val="10"/><name val="Calibri"/><color rgb="FF0F172A"/></font>
-    <font><b/><sz val="12"/><name val="Calibri"/><color rgb="FF0F172A"/></font>
-    <font><b/><sz val="10"/><name val="Calibri"/><color rgb="FF0F172A"/></font>
-    <font><b/><sz val="10"/><name val="Calibri"/><color rgb="FF991B1B"/></font>
-  </fonts>
-  <fills count="4">
-    <fill><patternFill patternType="none"/></fill>
-    <fill><patternFill patternType="gray125"/></fill>
-    <fill><patternFill patternType="solid"><fgColor rgb="FFF1F5F9"/></patternFill></fill>
-    <fill><patternFill patternType="solid"><fgColor rgb="FFFEF2F2"/></patternFill></fill>
-  </fills>
-  <borders count="2">
-    <border><left/><right/><top/><bottom/><diagonal/></border>
-    <border>
-      <bottom style="thin"><color rgb="FFCBD5E1"/></bottom>
-    </border>
-  </borders>
-  <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
-  <cellXfs count="4">
-    <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
-    <xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0"/>
-    <xf numFmtId="0" fontId="2" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1"/>
-    <xf numFmtId="0" fontId="3" fillId="3" borderId="0" xfId="0" applyFont="1" applyFill="1"/>
-  </cellXfs>
-</styleSheet>`;
+  const colsXml = colWidths
+    .map(
+      (w, idx) =>
+        `<col min="${idx + 1}" max="${idx + 1}" width="${w}" customWidth="1"/>`
+    )
+    .join('\n    ');
+
+  const sheetXml =
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n` +
+    `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">` +
+    `<dimension ref="${dimensionRef}"/>` +
+    `<sheetViews><sheetView tabSelected="1" workbookViewId="0"/></sheetViews>` +
+    `<sheetFormatPr defaultRowHeight="15"/>` +
+    `<cols>${colsXml}</cols>` +
+    `<sheetData>${rowsXml.join('')}</sheetData>` +
+    `</worksheet>`;
+
+  const siXml = sharedStrings
+    .map((str) => {
+      const needsPreserve = /^\s|\s$|\n|\r|\t/.test(str);
+      const spaceAttr = needsPreserve ? ' xml:space="preserve"' : '';
+      return `<si><t${spaceAttr}>${escapeXml(str)}</t></si>`;
+    })
+    .join('');
+
+  const sharedStringsXml =
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n` +
+    `<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="${totalStringRefs}" uniqueCount="${sharedStrings.length}">` +
+    siXml +
+    `</sst>`;
+
+  const stylesXml =
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n` +
+    `<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">` +
+    `<fonts count="4">` +
+    `<font><sz val="10"/><name val="Calibri"/><color rgb="FF0F172A"/></font>` +
+    `<font><b/><sz val="12"/><name val="Calibri"/><color rgb="FF0F172A"/></font>` +
+    `<font><b/><sz val="10"/><name val="Calibri"/><color rgb="FF0F172A"/></font>` +
+    `<font><b/><sz val="10"/><name val="Calibri"/><color rgb="${highlightFontRgb}"/></font>` +
+    `</fonts>` +
+    `<fills count="4">` +
+    `<fill><patternFill patternType="none"/></fill>` +
+    `<fill><patternFill patternType="gray125"/></fill>` +
+    `<fill><patternFill patternType="solid"><fgColor rgb="FFF1F5F9"/></patternFill></fill>` +
+    `<fill><patternFill patternType="solid"><fgColor rgb="${highlightFillRgb}"/></patternFill></fill>` +
+    `</fills>` +
+    `<borders count="2">` +
+    `<border><left/><right/><top/><bottom/><diagonal/></border>` +
+    `<border><left/><right/><top/><bottom style="thin"><color rgb="FFCBD5E1"/></bottom><diagonal/></border>` +
+    `</borders>` +
+    `<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>` +
+    `<cellXfs count="4">` +
+    `<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>` +
+    `<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/>` +
+    `<xf numFmtId="0" fontId="2" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1"/>` +
+    `<xf numFmtId="0" fontId="3" fillId="3" borderId="0" xfId="0" applyFont="1" applyFill="1"/>` +
+    `</cellXfs>` +
+    `<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>` +
+    `</styleSheet>`;
 
   zip.file(
     '[Content_Types].xml',
-    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
-  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
-  <Default Extension="xml" ContentType="application/xml"/>
-  <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
-  <Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
-  <Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.styles+xml"/>
-</Types>`
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n` +
+      `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">` +
+      `<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>` +
+      `<Default Extension="xml" ContentType="application/xml"/>` +
+      `<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>` +
+      `<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>` +
+      `<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.styles+xml"/>` +
+      `<Override PartName="/xl/sharedStrings.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/>` +
+      `</Types>`
   );
 
   zip.folder('_rels')!.file(
     '.rels',
-    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
-</Relationships>`
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n` +
+      `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
+      `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>` +
+      `</Relationships>`
   );
 
   const xl = zip.folder('xl')!;
   xl.file(
     'workbook.xml',
-    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
-  <sheets>
-    <sheet name="Frequencies" sheetId="1" r:id="rId1"/>
-  </sheets>
-</workbook>`
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n` +
+      `<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">` +
+      `<sheets><sheet name="${escapeXml(safeSheetName)}" sheetId="1" r:id="rId1"/></sheets>` +
+      `</workbook>`
   );
   xl.folder('_rels')!.file(
     'workbook.xml.rels',
-    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
-  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
-</Relationships>`
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n` +
+      `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
+      `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>` +
+      `<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>` +
+      `<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings" Target="sharedStrings.xml"/>` +
+      `</Relationships>`
   );
   xl.file('styles.xml', stylesXml);
+  xl.file('sharedStrings.xml', sharedStringsXml);
   xl.folder('worksheets')!.file('sheet1.xml', sheetXml);
 
   return zip.generateAsync({
     type: 'blob',
     mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
     compression: 'DEFLATE',
+  });
+}
+
+/**
+ * Generates a standards-compliant binary OOXML Excel workbook (.xlsx) using JSZip.
+ */
+export async function generateFrequenciesXlsxBlob(
+  modes: VibrationalMode[],
+  moleculeName: string,
+  methodLabel?: string
+): Promise<Blob> {
+  const severeImag = modes.filter((m) => m.freqCm1 < -50);
+  const minorImag = modes.filter((m) => m.isImaginary && m.freqCm1 >= -50);
+
+  const rows: XlsxCellInput[][] = [
+    [{ kind: 'text', value: `OrcaView — Колебательные частоты: ${moleculeName}`, style: 1 }],
+  ];
+  if (methodLabel) {
+    rows.push([{ kind: 'text', value: `Метод: ${methodLabel}`, style: 0 }]);
+  }
+  rows.push([
+    {
+      kind: 'text',
+      value:
+        severeImag.length > 0
+          ? `ВНИМАНИЕ: обнаружено мнимых частот (< -50 см⁻¹): ${severeImag.length} (${severeImag.map((m) => m.freqCm1.toFixed(1)).join(', ')} см⁻¹)`
+          : minorImag.length > 0
+          ? `Значимых мнимых частот (< -50 см⁻¹) нет; мелких отрицательных: ${minorImag.length}`
+          : 'Мнимых частот не обнаружено (минимум ППЭ)',
+      style: severeImag.length > 0 ? 3 : 0,
+    },
+  ]);
+  rows.push([]); // blank separator row
+  rows.push(
+    ['Мода', 'Частота (см⁻¹)', 'Int (км/моль)', 'ε (л/(моль·см))', 'T² (a.u.)', 'Статус'].map(
+      (h) => ({ kind: 'text' as const, value: h, style: 2 })
+    )
+  );
+
+  for (const m of modes) {
+    const st = m.freqCm1 < -50 ? 3 : 0;
+    rows.push([
+      { kind: 'num', value: m.mode, decimals: 0, style: st },
+      { kind: 'num', value: m.freqCm1, decimals: 2, style: st },
+      { kind: 'num', value: m.intensityKmMol, decimals: 2, style: st },
+      { kind: 'num', value: m.eps, decimals: 4, style: st },
+      { kind: 'num', value: m.tSquared, decimals: 6, style: st },
+      { kind: 'text', value: modeStatusLabel(m), style: st },
+    ]);
+  }
+
+  return buildSimpleXlsxBlob({
+    sheetName: 'Frequencies',
+    colWidths: [9, 17, 16, 18, 14, 18],
+    rows,
+    highlightFontRgb: 'FF991B1B',
+    highlightFillRgb: 'FFFEF2F2',
   });
 }
 
@@ -489,56 +598,43 @@ export function formatTransitionsCsvBlob(
 }
 
 /**
- * Generates a binary OOXML Excel workbook (.xlsx) with TD-DFT electronic transitions.
+ * Generates a strict ECMA-376 OOXML Excel workbook (.xlsx) with TD-DFT electronic transitions.
  */
 export async function generateTransitionsXlsxBlob(
   transitions: ElectronicTransition[],
   moleculeName: string,
   methodLabel?: string
 ): Promise<Blob> {
-  const zip = new JSZip();
-
   const brightest = transitions.reduce<ElectronicTransition | null>(
     (best, cur) => (!best || cur.fOsc > best.fOsc ? cur : best),
     null
   );
 
-  const rowsXml: string[] = [];
-  let rIdx = 1;
-
-  const addTextRow = (cells: string[], styleIdx = 0) => {
-    const xml = cells
-      .map(
-        (val, c) =>
-          `<c r="${colLetter(c)}${rIdx}" t="inlineStr" s="${styleIdx}"><is><t>${escapeXml(val)}</t></is></c>`
-      )
-      .join('');
-    rowsXml.push(`<row r="${rIdx}">${xml}</row>`);
-    rIdx++;
-  };
-
-  addTextRow([`OrcaView — UV-Vis переходы (TD-DFT): ${moleculeName}`], 1);
+  const rows: XlsxCellInput[][] = [
+    [{ kind: 'text', value: `OrcaView — UV-Vis переходы (TD-DFT): ${moleculeName}`, style: 1 }],
+  ];
   if (methodLabel) {
-    addTextRow([`Метод: ${methodLabel}`], 0);
+    rows.push([{ kind: 'text', value: `Метод: ${methodLabel}`, style: 0 }]);
   }
-  addTextRow(
-    [
-      brightest && brightest.fOsc > 0
-        ? `Переходов: ${transitions.length} | Максимум поглощения: ${brightest.label} (${brightest.wavelengthNm.toFixed(1)} нм, ${brightest.energyEv.toFixed(2)} эВ, f = ${brightest.fOsc.toFixed(4)})`
-        : `Переходов: ${transitions.length}`,
-    ],
-    0
-  );
-  rIdx++; // blank row
-
-  addTextRow(
+  rows.push([
+    {
+      kind: 'text',
+      value:
+        brightest && Number.isFinite(brightest.fOsc) && brightest.fOsc > 0
+          ? `Переходов: ${transitions.length} | Максимум поглощения: ${brightest.label} (${brightest.wavelengthNm.toFixed(1)} нм, ${brightest.energyEv.toFixed(2)} эВ, f = ${brightest.fOsc.toFixed(4)})`
+          : `Переходов: ${transitions.length}`,
+      style: 0,
+    },
+  ]);
+  rows.push([]); // blank separator row
+  rows.push(
     [
       '#',
       'Переход',
       'ORCA метка',
       'Спин',
       'E (эВ)',
-      'ν̃ (см⁻¹)',
+      'ν (см⁻¹)',
       'λ (нм)',
       'f_osc',
       'D² (a.u.²)',
@@ -546,130 +642,35 @@ export async function generateTransitionsXlsxBlob(
       'DY',
       'DZ',
       'Главные орбитальные вклады',
-    ],
-    2
+    ].map((h) => ({ kind: 'text' as const, value: h, style: 2 }))
   );
 
   for (const t of transitions) {
     const [dx, dy, dz] = t.dipoleComponents ?? [0, 0, 0];
-    const isBright = t.fOsc >= 0.05;
-    const st = isBright ? 3 : 0;
+    const st = Number.isFinite(t.fOsc) && t.fOsc >= 0.05 ? 3 : 0;
     const contrib = formatContributionsSummary(t, { maxItems: 5, includeRaw: true });
-    rowsXml.push(
-      `<row r="${rIdx}">` +
-        `<c r="A${rIdx}" s="${st}"><v>${t.index}</v></c>` +
-        `<c r="B${rIdx}" t="inlineStr" s="${st}"><is><t>${escapeXml(t.label)}</t></is></c>` +
-        `<c r="C${rIdx}" t="inlineStr" s="${st}"><is><t>${escapeXml(t.rawTransition)}</t></is></c>` +
-        `<c r="D${rIdx}" t="inlineStr" s="${st}"><is><t>${escapeXml(t.spinLabel)}</t></is></c>` +
-        `<c r="E${rIdx}" s="${st}"><v>${t.energyEv.toFixed(4)}</v></c>` +
-        `<c r="F${rIdx}" s="${st}"><v>${t.energyCm1.toFixed(1)}</v></c>` +
-        `<c r="G${rIdx}" s="${st}"><v>${t.wavelengthNm.toFixed(2)}</v></c>` +
-        `<c r="H${rIdx}" s="${st}"><v>${t.fOsc.toFixed(6)}</v></c>` +
-        `<c r="I${rIdx}" s="${st}"><v>${t.dSquared.toFixed(5)}</v></c>` +
-        `<c r="J${rIdx}" s="${st}"><v>${dx.toFixed(5)}</v></c>` +
-        `<c r="K${rIdx}" s="${st}"><v>${dy.toFixed(5)}</v></c>` +
-        `<c r="L${rIdx}" s="${st}"><v>${dz.toFixed(5)}</v></c>` +
-        `<c r="M${rIdx}" t="inlineStr" s="${st}"><is><t>${escapeXml(contrib)}</t></is></c>` +
-        `</row>`
-    );
-    rIdx++;
+    rows.push([
+      { kind: 'num', value: t.index, decimals: 0, style: st },
+      { kind: 'text', value: t.label, style: st },
+      { kind: 'text', value: t.rawTransition, style: st },
+      { kind: 'text', value: t.spinLabel, style: st },
+      { kind: 'num', value: t.energyEv, decimals: 4, style: st },
+      { kind: 'num', value: t.energyCm1, decimals: 1, style: st },
+      { kind: 'num', value: t.wavelengthNm, decimals: 2, style: st },
+      { kind: 'num', value: t.fOsc, decimals: 6, style: st },
+      { kind: 'num', value: t.dSquared, decimals: 5, style: st },
+      { kind: 'num', value: dx, decimals: 5, style: st },
+      { kind: 'num', value: dy, decimals: 5, style: st },
+      { kind: 'num', value: dz, decimals: 5, style: st },
+      { kind: 'text', value: contrib, style: st },
+    ]);
   }
 
-  const sheetXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
-  <cols>
-    <col min="1" max="1" width="6" customWidth="1"/>
-    <col min="2" max="2" width="11" customWidth="1"/>
-    <col min="3" max="3" width="18" customWidth="1"/>
-    <col min="4" max="4" width="11" customWidth="1"/>
-    <col min="5" max="5" width="11" customWidth="1"/>
-    <col min="6" max="6" width="12" customWidth="1"/>
-    <col min="7" max="7" width="11" customWidth="1"/>
-    <col min="8" max="8" width="12" customWidth="1"/>
-    <col min="9" max="9" width="12" customWidth="1"/>
-    <col min="10" max="10" width="10" customWidth="1"/>
-    <col min="11" max="11" width="10" customWidth="1"/>
-    <col min="12" max="12" width="10" customWidth="1"/>
-    <col min="13" max="13" width="44" customWidth="1"/>
-  </cols>
-  <sheetData>
-    ${rowsXml.join('\n    ')}
-  </sheetData>
-</worksheet>`;
-
-  const stylesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
-  <fonts count="4">
-    <font><sz val="10"/><name val="Calibri"/><color rgb="FF0F172A"/></font>
-    <font><b/><sz val="12"/><name val="Calibri"/><color rgb="FF0F172A"/></font>
-    <font><b/><sz val="10"/><name val="Calibri"/><color rgb="FF0F172A"/></font>
-    <font><b/><sz val="10"/><name val="Calibri"/><color rgb="FF1E3A8A"/></font>
-  </fonts>
-  <fills count="4">
-    <fill><patternFill patternType="none"/></fill>
-    <fill><patternFill patternType="gray125"/></fill>
-    <fill><patternFill patternType="solid"><fgColor rgb="FFF1F5F9"/></patternFill></fill>
-    <fill><patternFill patternType="solid"><fgColor rgb="FFEFF6FF"/></patternFill></fill>
-  </fills>
-  <borders count="2">
-    <border><left/><right/><top/><bottom/><diagonal/></border>
-    <border>
-      <bottom style="thin"><color rgb="FFCBD5E1"/></bottom>
-    </border>
-  </borders>
-  <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
-  <cellXfs count="4">
-    <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
-    <xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0"/>
-    <xf numFmtId="0" fontId="2" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1"/>
-    <xf numFmtId="0" fontId="3" fillId="3" borderId="0" xfId="0" applyFont="1" applyFill="1"/>
-  </cellXfs>
-</styleSheet>`;
-
-  zip.file(
-    '[Content_Types].xml',
-    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
-  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
-  <Default Extension="xml" ContentType="application/xml"/>
-  <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
-  <Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
-  <Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.styles+xml"/>
-</Types>`
-  );
-
-  zip.folder('_rels')!.file(
-    '.rels',
-    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
-</Relationships>`
-  );
-
-  const xl = zip.folder('xl')!;
-  xl.file(
-    'workbook.xml',
-    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
-  <sheets>
-    <sheet name="UV-Vis Transitions" sheetId="1" r:id="rId1"/>
-  </sheets>
-</workbook>`
-  );
-  xl.folder('_rels')!.file(
-    'workbook.xml.rels',
-    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
-  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
-</Relationships>`
-  );
-  xl.file('styles.xml', stylesXml);
-  xl.folder('worksheets')!.file('sheet1.xml', sheetXml);
-
-  return zip.generateAsync({
-    type: 'blob',
-    mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-    compression: 'DEFLATE',
+  return buildSimpleXlsxBlob({
+    sheetName: 'UV-Vis Transitions',
+    colWidths: [6, 11, 18, 11, 11, 12, 11, 12, 12, 10, 10, 10, 44],
+    rows,
+    highlightFontRgb: 'FF1E3A8A',
+    highlightFillRgb: 'FFEFF6FF',
   });
 }
