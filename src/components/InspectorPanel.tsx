@@ -1,0 +1,1212 @@
+import React from 'react';
+import {
+  AlertCircle,
+  AlertTriangle,
+  ChevronLeft,
+  ChevronRight,
+  Copy,
+  Download,
+  Eye,
+  EyeOff,
+  FileUp,
+  Pause,
+  Play,
+  Ruler,
+  Save,
+  SkipBack,
+  SkipForward,
+  Trash2,
+  Wrench,
+} from 'lucide-react';
+import {
+  DecimalSeparator,
+  DipoleConvention,
+  GridResolution,
+  HARTREE_TO_EV,
+  MolecularOrbital,
+  MoleculeDataset,
+  ORBITAL_PALETTES,
+  OrbitalRenderMode,
+  SecondaryEnergyUnit,
+  SpinType,
+  VolumetricGrid,
+} from '../types/quantum';
+import {
+  computeFrontierOrbitals,
+  formatSecondaryGap,
+  getOrbitalRoleLabel,
+} from '../quantum/analysis';
+import { HomoLumoDiagram } from './HomoLumoDiagram';
+import { OptConvergenceChart } from './OptConvergenceChart';
+import { FrequenciesTab } from './FrequenciesTab';
+
+export type InspectorTab = 'orbitals' | 'overview' | 'frequencies' | 'tools';
+
+interface InspectorPanelProps {
+  dataset: MoleculeDataset | null;
+  activeTab: InspectorTab;
+  onTabChange: (tab: InspectorTab) => void;
+  onCollapse: () => void;
+  // Spin & orbital selection
+  activeSpin: SpinType;
+  onSpinChange: (s: SpinType) => void;
+  selectedOrbitalKey: string | null;
+  onSelectOrbital: (mo: MolecularOrbital) => void;
+  showOrbital: boolean;
+  onToggleShowOrbital: () => void;
+  orbitalGrid: VolumetricGrid | null;
+  isoStats: { triangles: number; extractMs: number } | null;
+  // Orbital styling
+  orbitalMode: OrbitalRenderMode;
+  onOrbitalModeChange: (m: OrbitalRenderMode) => void;
+  isovalue: number;
+  onIsovalueChange: (v: number) => void;
+  orbitalOpacity: number;
+  onOrbitalOpacityChange: (v: number) => void;
+  paletteId: string;
+  onPaletteChange: (id: string) => void;
+  gridResolution: GridResolution;
+  onGridResolutionChange: (res: GridResolution) => void;
+  secondaryEnergyUnit: SecondaryEnergyUnit;
+  // Optimization step & playback
+  optStepIndex: number;
+  onOptStepChange: (idx: number) => void;
+  optPlaying: boolean;
+  onToggleOptPlaying: () => void;
+  optSpeed: 1 | 2 | 4;
+  onOptSpeedChange: (sp: 1 | 2 | 4) => void;
+  onDownloadStepXyz: () => void;
+  onDownloadStepMol: () => void;
+  onDownloadMultiXyz: () => void;
+  // Dipole
+  showDipole: boolean;
+  onToggleDipole: () => void;
+  dipoleConvention: DipoleConvention;
+  onDipoleConventionChange: (c: DipoleConvention) => void;
+  dipoleScale: number;
+  onDipoleScaleChange: (s: number) => void;
+  // Labels
+  labelFixedSize: boolean;
+  onToggleLabelFixedSize: () => void;
+  labelScale: number;
+  onLabelScaleChange: (s: number) => void;
+  // Frequencies & IR spectrum
+  decimalSeparator: DecimalSeparator;
+  onDecimalSeparatorChange: (sep: DecimalSeparator) => void;
+  irFwhm: number;
+  onIrFwhmChange: (v: number) => void;
+  onOpenSpectrumModal: () => void;
+  onNotify: (msg: string, tone?: 'info' | 'success' | 'error') => void;
+  // Measurement & tools
+  measureMode: boolean;
+  onToggleMeasureMode: () => void;
+  selectedAtoms: number[];
+  onClearSelection: () => void;
+  onOpenFilePicker: () => void;
+  onOpenGbwHelper: () => void;
+  onClearCanvas: () => void;
+  onSaveAsDefaults: () => void;
+  onCopyXyz: () => void;
+}
+
+const GRID_OPTIONS: GridResolution[] = [40, 56, 72, 96];
+
+export const InspectorPanel: React.FC<InspectorPanelProps> = (props) => {
+  const {
+    dataset,
+    activeTab,
+    onTabChange,
+    onCollapse,
+    activeSpin,
+    onSpinChange,
+    selectedOrbitalKey,
+    onSelectOrbital,
+    showOrbital,
+    onToggleShowOrbital,
+    orbitalGrid,
+    isoStats,
+    orbitalMode,
+    onOrbitalModeChange,
+    isovalue,
+    onIsovalueChange,
+    orbitalOpacity,
+    onOrbitalOpacityChange,
+    paletteId,
+    onPaletteChange,
+    gridResolution,
+    onGridResolutionChange,
+    secondaryEnergyUnit,
+    optStepIndex,
+    onOptStepChange,
+    optPlaying,
+    onToggleOptPlaying,
+    optSpeed,
+    onOptSpeedChange,
+    onDownloadStepXyz,
+    onDownloadStepMol,
+    onDownloadMultiXyz,
+    showDipole,
+    onToggleDipole,
+    dipoleConvention,
+    onDipoleConventionChange,
+    dipoleScale,
+    onDipoleScaleChange,
+    labelFixedSize,
+    onToggleLabelFixedSize,
+    labelScale,
+    onLabelScaleChange,
+    decimalSeparator,
+    onDecimalSeparatorChange,
+    irFwhm,
+    onIrFwhmChange,
+    onOpenSpectrumModal,
+    onNotify,
+    measureMode,
+    onToggleMeasureMode,
+    selectedAtoms,
+    onClearSelection,
+    onOpenFilePicker,
+    onOpenGbwHelper,
+    onClearCanvas,
+    onSaveAsDefaults,
+    onCopyXyz,
+  } = props;
+
+  const severeImagCount = (dataset?.frequencies ?? []).filter((m) => m.freqCm1 < -50).length;
+
+  const canRenderOrbital = (mo: MolecularOrbital): boolean => {
+    if (mo.cubeGrid) return true;
+    return !!(dataset?.basisSet && mo.coefficients && mo.coefficients.length > 0);
+  };
+
+  const frontier = dataset
+    ? computeFrontierOrbitals(dataset.orbitals, activeSpin)
+    : null;
+
+  const currentAtoms =
+    dataset && dataset.optimizationSteps[optStepIndex]
+      ? dataset.optimizationSteps[optStepIndex].atoms
+      : dataset?.atoms ?? [];
+
+  // Compute live measurement readout for selected atoms
+  let distance12: number | null = null;
+  let distance23: number | null = null;
+  let angle123: number | null = null;
+  if (selectedAtoms.length >= 2) {
+    const a = currentAtoms[selectedAtoms[0]];
+    const b = currentAtoms[selectedAtoms[1]];
+    if (a && b) {
+      distance12 = Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+    }
+  }
+  if (selectedAtoms.length === 3) {
+    const a = currentAtoms[selectedAtoms[0]];
+    const b = currentAtoms[selectedAtoms[1]];
+    const c = currentAtoms[selectedAtoms[2]];
+    if (a && b && c) {
+      distance23 = Math.hypot(c.x - b.x, c.y - b.y, c.z - b.z);
+      const ux = a.x - b.x, uy = a.y - b.y, uz = a.z - b.z;
+      const vx = c.x - b.x, vy = c.y - b.y, vz = c.z - b.z;
+      const lu = Math.hypot(ux, uy, uz);
+      const lv = Math.hypot(vx, vy, vz);
+      if (lu > 1e-6 && lv > 1e-6) {
+        const cos = Math.max(-1, Math.min(1, (ux * vx + uy * vy + uz * vz) / (lu * lv)));
+        angle123 = (Math.acos(cos) * 180) / Math.PI;
+      }
+    }
+  }
+
+  return (
+    <aside className="w-[348px] shrink-0 h-full bg-white border-r border-slate-200 flex flex-col select-none">
+      {/* Segmented tab bar + collapse button */}
+      <div className="flex items-center justify-between gap-2 px-3 py-2.5 border-b border-slate-200 bg-[#F8FAFC]">
+        <div className="flex flex-1 items-center gap-0.5 p-0.5 bg-slate-200/70 rounded-md">
+          {(
+            [
+              { id: 'orbitals', label: 'Орбит.' },
+              { id: 'overview', label: 'Обзор' },
+              { id: 'frequencies', label: 'Частоты', warn: severeImagCount > 0 },
+              { id: 'tools', label: 'Инстр.' },
+            ] as { id: InspectorTab; label: string; warn?: boolean }[]
+          ).map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => onTabChange(t.id)}
+              className={`flex-1 px-1.5 py-1 text-[11.5px] font-medium rounded-[5px] transition-colors whitespace-nowrap cursor-pointer ${
+                activeTab === t.id
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              {t.label}
+              {t.warn && (
+                <span className="ml-0.5 text-rose-600 font-bold" title="Обнаружены мнимые частоты < −50 см⁻¹">
+                  !
+                </span>
+              )}
+            </button>
+          ))}
+        </div>
+        <button
+          type="button"
+          onClick={onCollapse}
+          className="p-1.5 rounded-md text-slate-500 hover:bg-slate-200/70 hover:text-slate-900 transition-colors cursor-pointer"
+          title="Свернуть панель (клавиша H)"
+          aria-label="Свернуть инспектор"
+        >
+          <ChevronLeft className="h-4 w-4" />
+        </button>
+      </div>
+
+      {/* Scrollable panel body */}
+      <div className="flex-1 overflow-y-auto px-4 py-3.5 space-y-5">
+        {!dataset ? (
+          <div className="py-10 text-center space-y-3">
+            <p className="text-sm font-medium text-slate-700">Молекула не загружена</p>
+            <p className="text-xs text-slate-500 leading-relaxed">
+              Откройте файл ORCA 6.0.0+ (<code>.out</code>, <code>.gbw</code>, <code>.json</code>,{' '}
+              <code>.molden</code>, <code>.cube</code>) или выберите демо-молекулу в верхней панели.
+            </p>
+            <div className="pt-2 flex flex-col gap-2">
+              <button
+                type="button"
+                onClick={onOpenFilePicker}
+                className="w-full inline-flex items-center justify-center gap-2 rounded-md bg-[#1D4ED8] px-3 py-2 text-xs font-medium text-white hover:bg-[#1E40AF] cursor-pointer"
+              >
+                <FileUp className="h-3.5 w-3.5" />
+                Открыть файл
+              </button>
+              <button
+                type="button"
+                onClick={onOpenGbwHelper}
+                className="w-full inline-flex items-center justify-center gap-2 rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100 cursor-pointer"
+              >
+                <Wrench className="h-3.5 w-3.5" />
+                Конвертер .gbw (ORCA 6)
+              </button>
+            </div>
+          </div>
+        ) : (
+          <>
+            {/* Compact unboxed dataset title header */}
+            <div className="pb-3 border-b border-slate-100">
+              <div className="text-sm font-semibold text-slate-900 truncate" title={dataset.name}>
+                {dataset.name}
+              </div>
+              <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-slate-500 font-mono tabular-nums">
+                <span>{dataset.formula}</span>
+                <span aria-hidden="true">·</span>
+                <span>{dataset.atoms.length} ат.</span>
+                <span aria-hidden="true">·</span>
+                <span>
+                  q={dataset.charge >= 0 ? `+${dataset.charge}` : dataset.charge} / M={dataset.multiplicity}
+                </span>
+                {dataset.orcaVersion && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span>ORCA {dataset.orcaVersion}</span>
+                  </>
+                )}
+              </div>
+            </div>
+
+            {/* Warnings if any (e.g. .out without !PrintBasis !PrintMOs) */}
+            {dataset.warnings.length > 0 && activeTab === 'orbitals' && (
+              <div className="rounded-md border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900 space-y-1.5">
+                <div className="flex items-start gap-2">
+                  <AlertCircle className="h-4 w-4 shrink-0 text-amber-600 mt-0.5" />
+                  <p className="leading-relaxed">{dataset.warnings[0]}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={onOpenGbwHelper}
+                  className="text-xs font-medium text-amber-800 underline underline-offset-2 hover:text-amber-950 cursor-pointer ml-6"
+                >
+                  Инструкция конвертации .gbw →
+                </button>
+              </div>
+            )}
+
+            {/* TAB 1: ORBITALS & HOMO-LUMO */}
+            {activeTab === 'orbitals' && (
+              <div className="space-y-4">
+                {/* UHF/UKS Spin Channel Switcher */}
+                {dataset.isUnrestricted && (
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-medium text-slate-600">Спиновый канал</span>
+                    <div className="inline-flex p-0.5 bg-slate-100 rounded-md border border-slate-200">
+                      {(['alpha', 'beta'] as const).map((sp) => (
+                        <button
+                          key={sp}
+                          type="button"
+                          onClick={() => onSpinChange(sp)}
+                          className={`px-2.5 py-0.5 text-xs font-mono font-medium rounded transition-colors cursor-pointer ${
+                            activeSpin === sp
+                              ? 'bg-white text-slate-900 shadow-xs'
+                              : 'text-slate-500 hover:text-slate-800'
+                          }`}
+                        >
+                          {sp === 'alpha' ? 'α (up)' : 'β (down)'}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Frontier HOMO-LUMO Key Metrics (exact CODATA conversion from a.u. to eV) */}
+                {frontier && (frontier.homo || frontier.lumo) && (
+                  <div className="space-y-2.5">
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => frontier.homo && onSelectOrbital(frontier.homo)}
+                        className="text-left rounded-md border border-slate-200 bg-[#F8FAFC] p-2.5 hover:border-slate-300 transition-colors cursor-pointer"
+                      >
+                        <div className="text-[11px] font-medium text-slate-500">
+                          HOMO {frontier.homo ? `(#${frontier.homo.index})` : ''}
+                        </div>
+                        <div className="mt-0.5 font-mono tabular-nums text-base font-semibold text-slate-900">
+                          {frontier.homo ? frontier.homo.energyEv.toFixed(3) : '—'}
+                          <span className="text-[11px] font-normal text-slate-400 ml-1">eV</span>
+                        </div>
+                        <div className="text-[10.5px] font-mono tabular-nums text-slate-500">
+                          {frontier.homo ? `${frontier.homo.energyEh.toFixed(5)} a.u.` : ''}
+                        </div>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => frontier.lumo && onSelectOrbital(frontier.lumo)}
+                        className="text-left rounded-md border border-slate-200 bg-[#F8FAFC] p-2.5 hover:border-slate-300 transition-colors cursor-pointer"
+                      >
+                        <div className="text-[11px] font-medium text-slate-500">
+                          LUMO {frontier.lumo ? `(#${frontier.lumo.index})` : ''}
+                        </div>
+                        <div className="mt-0.5 font-mono tabular-nums text-base font-semibold text-slate-900">
+                          {frontier.lumo ? frontier.lumo.energyEv.toFixed(3) : '—'}
+                          <span className="text-[11px] font-normal text-slate-400 ml-1">eV</span>
+                        </div>
+                        <div className="text-[10.5px] font-mono tabular-nums text-slate-500">
+                          {frontier.lumo ? `${frontier.lumo.energyEh.toFixed(5)} a.u.` : ''}
+                        </div>
+                      </button>
+                    </div>
+
+                    {frontier.gapEv !== null && frontier.gapEh !== null && (() => {
+                      const sec = formatSecondaryGap(frontier.gapEh, secondaryEnergyUnit);
+                      return (
+                        <div className="rounded-md border border-slate-200 bg-white px-3 py-2.5 flex items-baseline justify-between">
+                          <div>
+                            <div className="text-[11px] font-medium text-slate-500">
+                              Щель ΔE (HOMO–LUMO)
+                            </div>
+                            <div className="text-[11px] font-mono tabular-nums text-slate-500 mt-0.5">
+                              {frontier.gapEh.toFixed(5)} a.u. · {sec.value} {sec.unitLabel}
+                            </div>
+                          </div>
+                          <div className="font-mono tabular-nums text-xl font-semibold text-[#1D4ED8]">
+                            {frontier.gapEv.toFixed(3)}
+                            <span className="text-xs font-normal text-slate-400 ml-1">eV</span>
+                          </div>
+                        </div>
+                      );
+                    })()}
+                  </div>
+                )}
+
+                {/* Interactive SVG Diagram */}
+                {frontier && (
+                  <HomoLumoDiagram
+                    orbitals={dataset.orbitals}
+                    frontier={frontier}
+                    selectedOrbitalKey={selectedOrbitalKey}
+                    canRenderOrbital={canRenderOrbital}
+                    onSelectOrbital={onSelectOrbital}
+                  />
+                )}
+
+                {/* 3D Isosurface Render Controls */}
+                <div className="pt-2 border-t border-slate-100 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold text-slate-800">
+                      Изоповерхность 3D
+                    </span>
+                    <button
+                      type="button"
+                      onClick={onToggleShowOrbital}
+                      className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 cursor-pointer"
+                    >
+                      {showOrbital ? (
+                        <>
+                          <Eye className="h-3.5 w-3.5 text-[#1D4ED8]" />
+                          Показана
+                        </>
+                      ) : (
+                        <>
+                          <EyeOff className="h-3.5 w-3.5 text-slate-400" />
+                          Скрыта
+                        </>
+                      )}
+                    </button>
+                  </div>
+
+                  {/* Surface mode: Translucent / Solid / Wireframe */}
+                  <div className="grid grid-cols-3 gap-1 p-0.5 bg-slate-100 rounded-md border border-slate-200">
+                    {(
+                      [
+                        { id: 'translucent', label: 'Полупрозр.' },
+                        { id: 'solid', label: 'Сплошная' },
+                        { id: 'wireframe', label: 'Каркас' },
+                      ] as const
+                    ).map((m) => (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => onOrbitalModeChange(m.id)}
+                        className={`py-1 text-xs font-medium rounded transition-colors cursor-pointer ${
+                          orbitalMode === m.id
+                            ? 'bg-white text-slate-900 shadow-xs'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        {m.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  {/* Isovalue slider */}
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="text-slate-600">Порог (isovalue)</span>
+                      <span className="font-mono tabular-nums font-medium text-slate-900">
+                        ±{isovalue.toFixed(3)} a.u.
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.005}
+                      max={0.18}
+                      step={0.002}
+                      value={isovalue}
+                      onChange={(e) => onIsovalueChange(Number.parseFloat(e.target.value))}
+                      className="w-full"
+                    />
+                  </div>
+
+                  {/* Opacity slider (translucent mode) */}
+                  {orbitalMode === 'translucent' && (
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="text-slate-600">Непрозрачность</span>
+                        <span className="font-mono tabular-nums font-medium text-slate-900">
+                          {Math.round(orbitalOpacity * 100)}%
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0.2}
+                        max={0.95}
+                        step={0.05}
+                        value={orbitalOpacity}
+                        onChange={(e) => onOrbitalOpacityChange(Number.parseFloat(e.target.value))}
+                        className="w-full"
+                      />
+                    </div>
+                  )}
+
+                  {/* Grid resolution (high performance up to 96³) */}
+                  {dataset.basisSet && (
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs text-slate-600">Сетка расчёта</span>
+                      <div className="inline-flex gap-1">
+                        {GRID_OPTIONS.map((res) => (
+                          <button
+                            key={res}
+                            type="button"
+                            onClick={() => onGridResolutionChange(res)}
+                            className={`px-2 py-0.5 text-[11px] font-mono tabular-nums rounded border transition-colors cursor-pointer ${
+                              gridResolution === res
+                                ? 'border-[#1D4ED8] bg-[#EFF6FF] text-[#1D4ED8] font-medium'
+                                : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                            }`}
+                          >
+                            {res}³
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Phase color palettes */}
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs text-slate-600">Палитра фаз (+/−)</span>
+                    <div className="flex items-center gap-1.5">
+                      {ORBITAL_PALETTES.map((pal) => (
+                        <button
+                          key={pal.id}
+                          type="button"
+                          onClick={() => onPaletteChange(pal.id)}
+                          title={pal.name}
+                          className={`flex h-5 w-8 overflow-hidden rounded border transition-transform cursor-pointer ${
+                            paletteId === pal.id
+                              ? 'border-slate-900 ring-1 ring-slate-900 scale-105'
+                              : 'border-slate-300 hover:scale-105'
+                          }`}
+                        >
+                          <span className="w-1/2 h-full" style={{ backgroundColor: pal.positive }} />
+                          <span className="w-1/2 h-full" style={{ backgroundColor: pal.negative }} />
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Quiet single-line computation telemetry for performance transparency */}
+                  {orbitalGrid && isoStats && (
+                    <div className="text-[11px] font-mono tabular-nums text-slate-400">
+                      {orbitalGrid.nx}×{orbitalGrid.ny}×{orbitalGrid.nz}
+                      {orbitalGrid.threadsUsed ? ` · ${orbitalGrid.threadsUsed} пот.` : ''}
+                      {orbitalGrid.computeMs !== undefined ? ` · ${orbitalGrid.computeMs} мс` : ''}
+                      {` · ${Math.round(isoStats.triangles).toLocaleString('ru-RU')} треуг.`}
+                    </div>
+                  )}
+                </div>
+
+                {/* Full Orbitals Table */}
+                {dataset.orbitals.length > 0 && (
+                  <div className="pt-2 border-t border-slate-100">
+                    <div className="flex items-center justify-between mb-2">
+                      <span className="text-xs font-semibold text-slate-800">
+                        Таблица орбиталей ({dataset.orbitals.filter((o) => o.spin === activeSpin).length})
+                      </span>
+                      <span className="text-[10.5px] font-mono text-slate-400">
+                        1 a.u. = {HARTREE_TO_EV.toFixed(4)} eV
+                      </span>
+                    </div>
+                    <div className="max-h-56 overflow-y-auto rounded-md border border-slate-200">
+                      <table className="w-full text-[11px] font-mono tabular-nums border-collapse">
+                        <thead className="sticky top-0 bg-slate-50 border-b border-slate-200 text-slate-500">
+                          <tr>
+                            <th className="py-1.5 px-2 text-left font-medium">МО</th>
+                            <th className="py-1.5 px-1.5 text-left font-medium">Роль</th>
+                            <th className="py-1.5 px-1.5 text-right font-medium">Occ</th>
+                            <th className="py-1.5 px-1.5 text-right font-medium">a.u.</th>
+                            <th className="py-1.5 px-2 text-right font-medium">eV</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {dataset.orbitals
+                            .filter((o) => o.spin === activeSpin)
+                            .slice()
+                            .reverse()
+                            .map((mo) => {
+                              const key = `${mo.spin}-${mo.index}`;
+                              const isSel = key === selectedOrbitalKey;
+                              const isHomo = frontier?.homo?.index === mo.index && !mo.cubeGrid;
+                              const isLumo = frontier?.lumo?.index === mo.index && !mo.cubeGrid;
+                              const role = frontier ? getOrbitalRoleLabel(mo, frontier) : `MO ${mo.index}`;
+                              const renderable = canRenderOrbital(mo);
+
+                              return (
+                                <tr
+                                  key={key}
+                                  onClick={() => onSelectOrbital(mo)}
+                                  className={`transition-colors ${
+                                    isSel
+                                      ? 'bg-[#EFF6FF] text-[#1D4ED8] font-medium'
+                                      : renderable
+                                      ? 'hover:bg-slate-50 cursor-pointer text-slate-700'
+                                      : 'text-slate-400 cursor-pointer hover:bg-slate-50/60'
+                                  }`}
+                                >
+                                  <td className="py-1.5 px-2">{mo.index}</td>
+                                  <td className="py-1.5 px-1.5 truncate max-w-[82px]">
+                                    <span
+                                      className={
+                                        isHomo
+                                          ? 'text-slate-900 font-semibold'
+                                          : isLumo
+                                          ? 'text-[#DC2626] font-semibold'
+                                          : ''
+                                      }
+                                    >
+                                      {mo.cubeGrid ? mo.label ?? 'Cube' : role}
+                                    </span>
+                                  </td>
+                                  <td className="py-1.5 px-1.5 text-right">
+                                    {mo.cubeGrid ? '—' : mo.occupancy.toFixed(1)}
+                                  </td>
+                                  <td className="py-1.5 px-1.5 text-right">
+                                    {mo.cubeGrid ? '—' : mo.energyEh.toFixed(4)}
+                                  </td>
+                                  <td className="py-1.5 px-2 text-right">
+                                    {mo.cubeGrid ? '—' : mo.energyEv.toFixed(2)}
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* TAB 2: OVERVIEW & DIPOLE MOMENT */}
+            {activeTab === 'overview' && (
+              <div className="space-y-5">
+                {/* Summary Properties */}
+                <div className="space-y-2">
+                  <h3 className="text-xs font-semibold text-slate-800">Параметры расчёта</h3>
+                  <dl className="divide-y divide-slate-100 text-xs border-y border-slate-100">
+                    <div className="py-1.5 flex justify-between gap-2">
+                      <dt className="text-slate-500">Файл</dt>
+                      <dd className="font-mono text-slate-800 truncate max-w-[190px]" title={dataset.sourceFile}>
+                        {dataset.sourceFile}
+                      </dd>
+                    </div>
+                    {dataset.method && (
+                      <div className="py-1.5 flex justify-between gap-2">
+                        <dt className="text-slate-500">Метод</dt>
+                        <dd className="font-mono text-slate-800 text-right">{dataset.method}</dd>
+                      </div>
+                    )}
+                    {dataset.basisName && (
+                      <div className="py-1.5 flex justify-between gap-2">
+                        <dt className="text-slate-500">Базис</dt>
+                        <dd className="font-mono text-slate-800">{dataset.basisName}</dd>
+                      </div>
+                    )}
+                    {dataset.basisSet && (
+                      <div className="py-1.5 flex justify-between gap-2">
+                        <dt className="text-slate-500">Функций GTO</dt>
+                        <dd className="font-mono tabular-nums text-slate-800">
+                          {dataset.basisSet.totalFunctions} ({dataset.basisSet.shells.length} обол.)
+                        </dd>
+                      </div>
+                    )}
+                    {dataset.totalEnergyEh !== undefined && (
+                      <div className="py-1.5 flex justify-between gap-2">
+                        <dt className="text-slate-500">Полная E (SCF)</dt>
+                        <dd className="font-mono tabular-nums text-slate-900 font-medium">
+                          {dataset.totalEnergyEh.toFixed(6)} Eh
+                        </dd>
+                      </div>
+                    )}
+                    {dataset.gibbsEnergyEh !== undefined && (
+                      <div className="py-1.5 flex justify-between gap-2">
+                        <dt className="text-slate-500">Свободная G</dt>
+                        <dd className="font-mono tabular-nums text-slate-800">
+                          {dataset.gibbsEnergyEh.toFixed(6)} Eh
+                        </dd>
+                      </div>
+                    )}
+                    {dataset.isOptimized !== undefined && (
+                      <div className="py-1.5 flex justify-between gap-2">
+                        <dt className="text-slate-500">Оптимизация</dt>
+                        <dd className={dataset.isOptimized ? 'text-emerald-700 font-medium' : 'text-slate-600'}>
+                          {dataset.isOptimized ? 'Сошлась' : 'Не подтверждена'}
+                        </dd>
+                      </div>
+                    )}
+                  </dl>
+                </div>
+
+                {/* Imaginary frequency alert shortcut in Overview */}
+                {severeImagCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => onTabChange('frequencies')}
+                    className="w-full text-left rounded-md border border-rose-300 bg-rose-50 px-3 py-2 text-xs text-rose-900 flex items-center gap-2 hover:bg-rose-100/70 transition-colors cursor-pointer"
+                  >
+                    <AlertTriangle className="h-4 w-4 text-rose-600 shrink-0" />
+                    <span>
+                      Мнимые частоты (&lt; −50 см⁻¹): <strong>{severeImagCount}</strong> — открыть →
+                    </span>
+                  </button>
+                )}
+
+                {/* Optimization Trajectory Playback, Energy Chart & Per-Step Export */}
+                <div className="space-y-2.5 pt-2 border-t border-slate-100">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-semibold text-slate-800">
+                      {dataset.optimizationSteps.length > 1
+                        ? 'Шаги оптимизации'
+                        : 'Экспорт структуры'}
+                    </span>
+                    {dataset.optimizationSteps.length > 1 && (
+                      <span className="font-mono tabular-nums text-slate-600">
+                        Шаг {optStepIndex + 1} / {dataset.optimizationSteps.length}
+                      </span>
+                    )}
+                  </div>
+
+                  {dataset.optimizationSteps.length > 1 && (() => {
+                    const lastIdx = dataset.optimizationSteps.length - 1;
+                    const curStep = dataset.optimizationSteps[optStepIndex];
+                    const firstE = dataset.optimizationSteps[0]?.energyEh ?? null;
+                    const curE = curStep?.energyEh ?? null;
+                    const dFromFirst =
+                      curE !== null && firstE !== null ? (curE - firstE) * HARTREE_TO_EV : null;
+
+                    return (
+                      <>
+                        {/* Transport controls: First, Prev, Play/Pause, Next, Last, Speed */}
+                        <div className="flex items-center justify-between gap-1">
+                          <div className="inline-flex items-center gap-0.5 p-0.5 rounded-md border border-slate-200 bg-[#F8FAFC]">
+                            <button
+                              type="button"
+                              onClick={() => onOptStepChange(0)}
+                              disabled={optStepIndex === 0}
+                              className="p-1.5 rounded text-slate-600 hover:bg-white hover:text-slate-900 disabled:opacity-35 cursor-pointer"
+                              title="Первый шаг"
+                              aria-label="Первый шаг"
+                            >
+                              <SkipBack className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onOptStepChange(Math.max(0, optStepIndex - 1))}
+                              disabled={optStepIndex === 0}
+                              className="p-1.5 rounded text-slate-600 hover:bg-white hover:text-slate-900 disabled:opacity-35 cursor-pointer"
+                              title="Предыдущий шаг"
+                              aria-label="Предыдущий шаг"
+                            >
+                              <ChevronLeft className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={onToggleOptPlaying}
+                              className={`p-1.5 rounded cursor-pointer ${
+                                optPlaying
+                                  ? 'bg-[#1D4ED8] text-white'
+                                  : 'bg-white text-slate-800 hover:text-[#1D4ED8]'
+                              }`}
+                              title={optPlaying ? 'Пауза' : 'Воспроизвести оптимизацию'}
+                              aria-label={optPlaying ? 'Пауза' : 'Воспроизвести'}
+                            >
+                              {optPlaying ? (
+                                <Pause className="h-3.5 w-3.5" />
+                              ) : (
+                                <Play className="h-3.5 w-3.5" />
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onOptStepChange(Math.min(lastIdx, optStepIndex + 1))}
+                              disabled={optStepIndex === lastIdx}
+                              className="p-1.5 rounded text-slate-600 hover:bg-white hover:text-slate-900 disabled:opacity-35 cursor-pointer"
+                              title="Следующий шаг"
+                              aria-label="Следующий шаг"
+                            >
+                              <ChevronRight className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onOptStepChange(lastIdx)}
+                              disabled={optStepIndex === lastIdx}
+                              className="p-1.5 rounded text-slate-600 hover:bg-white hover:text-slate-900 disabled:opacity-35 cursor-pointer"
+                              title="Финальный (оптимизированный) шаг"
+                              aria-label="Финальный шаг"
+                            >
+                              <SkipForward className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onOptSpeedChange(optSpeed === 1 ? 2 : optSpeed === 2 ? 4 : 1)
+                            }
+                            className="px-2 py-1 rounded-md border border-slate-200 bg-white font-mono text-[11px] text-slate-600 hover:bg-slate-50 cursor-pointer"
+                            title="Скорость анимации шагов"
+                          >
+                            {optSpeed}×
+                          </button>
+                        </div>
+
+                        <input
+                          type="range"
+                          min={0}
+                          max={lastIdx}
+                          step={1}
+                          value={optStepIndex}
+                          onChange={(e) => onOptStepChange(Number.parseInt(e.target.value, 10))}
+                          className="w-full"
+                        />
+
+                        {curE !== null && (
+                          <div className="flex items-center justify-between text-[11px] font-mono tabular-nums text-slate-700">
+                            <span>E = {curE.toFixed(6)} Eh</span>
+                            {dFromFirst !== null && (
+                              <span className="text-slate-500">
+                                Δ₁ = {dFromFirst >= 0 ? '+' : ''}
+                                {dFromFirst.toFixed(3)} eV
+                              </span>
+                            )}
+                          </div>
+                        )}
+
+                        <OptConvergenceChart
+                          steps={dataset.optimizationSteps}
+                          currentIndex={optStepIndex}
+                          secondaryUnit={secondaryEnergyUnit}
+                          onSelectStep={onOptStepChange}
+                        />
+                      </>
+                    );
+                  })()}
+
+                  {/* Per-step structure download buttons (.xyz, .mol, multi-.xyz) */}
+                  <div className="grid grid-cols-3 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={onDownloadStepXyz}
+                      className="inline-flex items-center justify-center gap-1 rounded-md border border-slate-200 bg-white py-1.5 px-2 text-[11px] font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+                      title={`Сохранить шаг ${optStepIndex + 1} в формате .xyz`}
+                    >
+                      <Download className="h-3 w-3 text-slate-500" />
+                      .xyz
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onDownloadStepMol}
+                      className="inline-flex items-center justify-center gap-1 rounded-md border border-slate-200 bg-white py-1.5 px-2 text-[11px] font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+                      title={`Сохранить шаг ${optStepIndex + 1} в формате MDL .mol (V2000)`}
+                    >
+                      <Download className="h-3 w-3 text-[#1D4ED8]" />
+                      .mol
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onDownloadMultiXyz}
+                      disabled={dataset.optimizationSteps.length < 2}
+                      className="inline-flex items-center justify-center gap-1 rounded-md border border-slate-200 bg-white py-1.5 px-2 text-[11px] font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
+                      title="Сохранить все шаги оптимизации в один мульти-XYZ файл"
+                    >
+                      <Download className="h-3 w-3 text-slate-500" />
+                      Все .xyz
+                    </button>
+                  </div>
+                </div>
+
+                {/* Dipole Moment Section */}
+                <div className="space-y-3 pt-2 border-t border-slate-100">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-xs font-semibold text-slate-800">Дипольный момент</h3>
+                    {dataset.dipole && (
+                      <button
+                        type="button"
+                        onClick={onToggleDipole}
+                        className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 cursor-pointer"
+                      >
+                        {showDipole ? (
+                          <>
+                            <Eye className="h-3.5 w-3.5 text-[#D97706]" />
+                            Показан
+                          </>
+                        ) : (
+                          <>
+                            <EyeOff className="h-3.5 w-3.5 text-slate-400" />
+                            Скрыт
+                          </>
+                        )}
+                      </button>
+                    )}
+                  </div>
+
+                  {dataset.dipole ? (
+                    <>
+                      <div className="rounded-md border border-slate-200 bg-[#F8FAFC] px-3 py-2.5 flex items-baseline justify-between">
+                        <div>
+                          <div className="text-[11px] text-slate-500">Модуль |μ|</div>
+                          <div className="text-[11px] font-mono tabular-nums text-slate-500">
+                            {dataset.dipole.magnitudeAu.toFixed(5)} a.u.
+                          </div>
+                        </div>
+                        <div className="font-mono tabular-nums text-xl font-semibold text-[#B45309]">
+                          {dataset.dipole.magnitudeDebye.toFixed(4)}
+                          <span className="text-xs font-normal text-slate-400 ml-1">D</span>
+                        </div>
+                      </div>
+
+                      <div className="rounded-md border border-slate-200 overflow-hidden">
+                        <table className="w-full text-[11px] font-mono tabular-nums">
+                          <thead className="bg-slate-50 border-b border-slate-200 text-slate-500">
+                            <tr>
+                              <th className="py-1 px-2.5 text-left font-medium">Ось</th>
+                              <th className="py-1 px-2.5 text-right font-medium">a.u.</th>
+                              <th className="py-1 px-2.5 text-right font-medium">Debye</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100 text-slate-800">
+                            {(['X', 'Y', 'Z'] as const).map((axis, idx) => (
+                              <tr key={axis}>
+                                <td className="py-1 px-2.5 font-medium text-slate-500">μ{axis.toLowerCase()}</td>
+                                <td className="py-1 px-2.5 text-right">{dataset.dipole!.au[idx].toFixed(5)}</td>
+                                <td className="py-1 px-2.5 text-right">{dataset.dipole!.debye[idx].toFixed(4)}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+
+                      {/* Convention toggle */}
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs text-slate-600">Направление</span>
+                        <div className="inline-flex p-0.5 bg-slate-100 rounded-md border border-slate-200">
+                          <button
+                            type="button"
+                            onClick={() => onDipoleConventionChange('chemistry')}
+                            className={`px-2 py-0.5 text-[11px] font-medium rounded cursor-pointer ${
+                              dipoleConvention === 'chemistry'
+                                ? 'bg-white text-slate-900 shadow-xs'
+                                : 'text-slate-500 hover:text-slate-800'
+                            }`}
+                          >
+                            Хим. (+ → −)
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onDipoleConventionChange('physics')}
+                            className={`px-2 py-0.5 text-[11px] font-medium rounded cursor-pointer ${
+                              dipoleConvention === 'physics'
+                                ? 'bg-white text-slate-900 shadow-xs'
+                                : 'text-slate-500 hover:text-slate-800'
+                            }`}
+                          >
+                            Физ. (− → +)
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Scale slider */}
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between text-xs">
+                          <span className="text-slate-600">Масштаб стрелки</span>
+                          <span className="font-mono tabular-nums text-slate-900">
+                            {dipoleScale.toFixed(1)}×
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0.4}
+                          max={2.4}
+                          step={0.1}
+                          value={dipoleScale}
+                          onChange={(e) => onDipoleScaleChange(Number.parseFloat(e.target.value))}
+                          className="w-full"
+                        />
+                      </div>
+                    </>
+                  ) : (
+                    <p className="text-xs text-slate-500">
+                      Данные о дипольном моменте отсутствуют в этом файле. Загрузите ORCA <code>.out</code>.
+                    </p>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* TAB 3: FREQUENCIES & IR SPECTRUM */}
+            {activeTab === 'frequencies' && (
+              <FrequenciesTab
+                dataset={dataset}
+                decimalSeparator={decimalSeparator}
+                onDecimalSeparatorChange={onDecimalSeparatorChange}
+                irFwhm={irFwhm}
+                onIrFwhmChange={onIrFwhmChange}
+                onOpenSpectrumModal={onOpenSpectrumModal}
+                onNotify={onNotify}
+              />
+            )}
+
+            {/* TAB 4: TOOLS & COORDINATES */}
+            {activeTab === 'tools' && (
+              <div className="space-y-5">
+                {/* 3D Labels Zoom-Invariant Sizing */}
+                <div className="space-y-2.5 pb-3 border-b border-slate-100">
+                  <h3 className="text-xs font-semibold text-slate-800">Подписи в 3D</h3>
+                  <label className="flex items-center justify-between gap-2 text-xs text-slate-700 cursor-pointer">
+                    <span>Независимый от масштаба размер</span>
+                    <input
+                      type="checkbox"
+                      checked={labelFixedSize}
+                      onChange={onToggleLabelFixedSize}
+                      className="h-3.5 w-3.5 accent-[#1D4ED8] cursor-pointer"
+                    />
+                  </label>
+                  <div className="space-y-1">
+                    <div className="flex justify-between text-[11px]">
+                      <span className="text-slate-500">Размер шрифта подписей</span>
+                      <span className="font-mono tabular-nums text-slate-800">
+                        {labelScale.toFixed(1)}×
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.6}
+                      max={1.8}
+                      step={0.1}
+                      value={labelScale}
+                      onChange={(e) => onLabelScaleChange(Number.parseFloat(e.target.value))}
+                      className="w-full"
+                    />
+                  </div>
+                </div>
+
+                {/* Interactive Geometry Measurement */}
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-xs font-semibold text-slate-800">Замер геометрии</h3>
+                    <button
+                      type="button"
+                      onClick={onToggleMeasureMode}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium border transition-colors cursor-pointer ${
+                        measureMode
+                          ? 'border-[#1D4ED8] bg-[#EFF6FF] text-[#1D4ED8]'
+                          : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      <Ruler className="h-3.5 w-3.5" />
+                      {measureMode ? 'Активен' : 'Включить'}
+                    </button>
+                  </div>
+                  <p className="text-xs text-slate-500 leading-relaxed">
+                    Выберите 2 атома в 3D для длины связи (Å) или 3 атома для валентного угла (°).
+                  </p>
+
+                  {selectedAtoms.length > 0 && (
+                    <div className="rounded-md border border-slate-200 bg-[#F8FAFC] p-2.5 space-y-1.5 text-xs font-mono tabular-nums">
+                      <div className="flex items-center justify-between text-slate-600">
+                        <span>
+                          Выбрано:{' '}
+                          {selectedAtoms
+                            .map((idx) => `${currentAtoms[idx]?.symbol ?? '?'}${idx + 1}`)
+                            .join(' – ')}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={onClearSelection}
+                          className="text-[11px] font-sans text-slate-500 hover:text-slate-900 underline cursor-pointer"
+                        >
+                          Сброс
+                        </button>
+                      </div>
+                      {distance12 !== null && (
+                        <div className="text-slate-900">
+                          r(1–2) = <strong>{distance12.toFixed(4)} Å</strong>
+                        </div>
+                      )}
+                      {distance23 !== null && (
+                        <div className="text-slate-900">
+                          r(2–3) = <strong>{distance23.toFixed(4)} Å</strong>
+                        </div>
+                      )}
+                      {angle123 !== null && (
+                        <div className="text-[#1D4ED8]">
+                          ∠(1–2–3) = <strong>{angle123.toFixed(2)}°</strong>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {/* Quick Session Actions */}
+                <div className="space-y-2 pt-2 border-t border-slate-100">
+                  <h3 className="text-xs font-semibold text-slate-800">Действия</h3>
+                  <div className="grid grid-cols-1 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={onSaveAsDefaults}
+                      className="inline-flex items-center gap-2 rounded-md border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer text-left"
+                    >
+                      <Save className="h-3.5 w-3.5 text-[#1D4ED8]" />
+                      Сохранить текущий вид по умолчанию
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onOpenGbwHelper}
+                      className="inline-flex items-center gap-2 rounded-md border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer text-left"
+                    >
+                      <Wrench className="h-3.5 w-3.5 text-slate-500" />
+                      Конвертер .gbw → JSON / Molden / Cube
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onClearCanvas}
+                      className="inline-flex items-center gap-2 rounded-md border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-rose-700 hover:bg-rose-50 cursor-pointer text-left"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      Очистить холст
+                    </button>
+                  </div>
+                </div>
+
+                {/* Cartesian Coordinates Table */}
+                <div className="space-y-2 pt-2 border-t border-slate-100">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-xs font-semibold text-slate-800">
+                      Координаты (шаг {optStepIndex + 1}, Å)
+                    </h3>
+                    <div className="flex items-center gap-2 text-[11px] font-medium">
+                      <button
+                        type="button"
+                        onClick={onDownloadStepMol}
+                        className="text-slate-600 hover:text-slate-900 hover:underline cursor-pointer"
+                        title="Скачать текущий шаг в .mol"
+                      >
+                        .mol
+                      </button>
+                      <button
+                        type="button"
+                        onClick={onDownloadStepXyz}
+                        className="text-slate-600 hover:text-slate-900 hover:underline cursor-pointer"
+                        title="Скачать текущий шаг в .xyz"
+                      >
+                        .xyz
+                      </button>
+                      <button
+                        type="button"
+                        onClick={onCopyXyz}
+                        className="inline-flex items-center gap-1 text-[#1D4ED8] hover:underline cursor-pointer"
+                      >
+                        <Copy className="h-3 w-3" />
+                        Копир.
+                      </button>
+                    </div>
+                  </div>
+                  <div className="max-h-52 overflow-y-auto rounded-md border border-slate-200">
+                    <table className="w-full text-[10.5px] font-mono tabular-nums">
+                      <thead className="sticky top-0 bg-slate-50 border-b border-slate-200 text-slate-500">
+                        <tr>
+                          <th className="py-1 px-1.5 text-left font-medium">#</th>
+                          <th className="py-1 px-1 text-left font-medium">El</th>
+                          <th className="py-1 px-1.5 text-right font-medium">X</th>
+                          <th className="py-1 px-1.5 text-right font-medium">Y</th>
+                          <th className="py-1 px-1.5 text-right font-medium">Z</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 text-slate-700">
+                        {currentAtoms.map((a) => (
+                          <tr key={a.index} className="hover:bg-slate-50">
+                            <td className="py-1 px-1.5 text-slate-400">{a.index + 1}</td>
+                            <td className="py-1 px-1 font-semibold text-slate-900">{a.symbol}</td>
+                            <td className="py-1 px-1.5 text-right">{a.x.toFixed(4)}</td>
+                            <td className="py-1 px-1.5 text-right">{a.y.toFixed(4)}</td>
+                            <td className="py-1 px-1.5 text-right">{a.z.toFixed(4)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+            )}
+          </>
+        )}
+      </div>
+    </aside>
+  );
+};

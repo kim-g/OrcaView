@@ -1,0 +1,6 @@
+{
+  "name": "OrcaView",
+  "description": "Desktop PWA визуализатор квантово-химических расчётов ORCA 6.0.0+: 3D-структуры, дипольный момент, HOMO-LUMO в эВ, многопоточный рендер молекулярных орбиталей и экспорт C# проекта.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

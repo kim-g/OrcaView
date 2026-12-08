@@ -1,0 +1,1290 @@
+import React, {
+  forwardRef,
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+} from 'react';
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { Upload, FileCode2, Atom as AtomIcon } from 'lucide-react';
+import {
+  Atom,
+  Bond,
+  CameraProjection,
+  DipoleConvention,
+  DipoleMoment,
+  GeometryQuality,
+  MoleculeStyle,
+  ORBITAL_PALETTES,
+  OrbitalRenderMode,
+  ScreenshotBackground,
+  VolumetricGrid,
+} from '../types/quantum';
+import { computeCenterOfMass, getElementBySymbol } from '../quantum/elements';
+import { extractOrbitalIsosurfaces } from '../quantum/marchingCubes';
+import { DEMO_CATALOG } from '../quantum/demos';
+
+export type CameraPreset = 'iso' | 'x' | 'y' | 'z' | 'reset';
+
+export interface ViewportHandle {
+  setCameraPreset: (preset: CameraPreset) => void;
+  captureScreenshot: (opts: {
+    bg: ScreenshotBackground;
+    scale: 1 | 2 | 3 | 4;
+  }) => Promise<Blob>;
+}
+
+interface MoleculeViewportProps {
+  atoms: Atom[];
+  bonds: Bond[];
+  dipole?: DipoleMoment;
+  orbitalGrid: VolumetricGrid | null;
+  showOrbital: boolean;
+  isComputingOrbital: boolean;
+  moleculeStyle: MoleculeStyle;
+  showAtomLabels: boolean;
+  labelFixedSize: boolean;
+  labelScale: number;
+  showAxes: boolean;
+  cameraProjection: CameraProjection;
+  geometryQuality: GeometryQuality;
+  showDipole: boolean;
+  dipoleConvention: DipoleConvention;
+  dipoleScale: number;
+  orbitalMode: OrbitalRenderMode;
+  isovalue: number;
+  orbitalOpacity: number;
+  paletteId: string;
+  measureMode: boolean;
+  selectedAtoms: number[];
+  onToggleAtomSelect: (atomIndex: number) => void;
+  onIsosurfaceStats?: (stats: { triangles: number; extractMs: number } | null) => void;
+  onDropFiles: (files: FileList) => void;
+  onOpenFilePicker: () => void;
+  onLoadDemo: (demoId: string) => void;
+  hasDataset: boolean;
+  /** Subtle title overlay inside canvas corner when HUD is visible */
+  viewportCaption?: string;
+}
+
+const _vecA = new THREE.Vector3();
+const _vecB = new THREE.Vector3();
+const _mid = new THREE.Vector3();
+const _dir = new THREE.Vector3();
+const _up = new THREE.Vector3(0, 1, 0);
+const _perp = new THREE.Vector3();
+const _quat = new THREE.Quaternion();
+const _pointer = new THREE.Vector2();
+
+function detectSoftwareWebGL(): boolean {
+  try {
+    const gl = document.createElement('canvas').getContext('webgl2');
+    if (!gl) return true;
+    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
+    const gpu = String(gl.getParameter(param));
+    gl.getExtension('WEBGL_lose_context')?.loseContext();
+    return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+  } catch {
+    return true;
+  }
+}
+
+function createTextSprite(
+  text: string,
+  color = '#0F172A',
+  bg = 'rgba(255,255,255,0.92)',
+  scale = 0.42
+): THREE.Sprite {
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d')!;
+  const fontSize = 36;
+  ctx.font = `600 ${fontSize}px "IBM Plex Mono", monospace`;
+  const metrics = ctx.measureText(text);
+  const padX = 18;
+  const padY = 10;
+  canvas.width = Math.ceil(metrics.width + padX * 2);
+  canvas.height = fontSize + padY * 2;
+
+  ctx.fillStyle = bg;
+  ctx.strokeStyle = 'rgba(148,163,184,0.6)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.roundRect(2, 2, canvas.width - 4, canvas.height - 4, 8);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.font = `600 ${fontSize}px "IBM Plex Mono", monospace`;
+  ctx.fillStyle = color;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text, canvas.width / 2, canvas.height / 2 + 1);
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.needsUpdate = true;
+
+  const mat = new THREE.SpriteMaterial({
+    map: texture,
+    transparent: true,
+    depthTest: false,
+  });
+  const sprite = new THREE.Sprite(mat);
+  const aspect = canvas.width / canvas.height;
+  sprite.scale.set(scale * aspect, scale, 1);
+  sprite.userData = {
+    isTextLabel: true,
+    baseHeight: scale,
+    aspect,
+    screenPx: Math.max(16, Math.round(scale * 64)),
+  };
+  sprite.renderOrder = 20;
+  return sprite;
+}
+
+const _spriteWorldPos = new THREE.Vector3();
+
+function updateAllLabelScales(
+  groups: THREE.Group[],
+  cam: THREE.PerspectiveCamera | THREE.OrthographicCamera,
+  viewportHeightPx: number,
+  fixedSize: boolean,
+  labelScale: number
+) {
+  const safeH = Math.max(viewportHeightPx, 200);
+  const isPersp = cam instanceof THREE.PerspectiveCamera;
+  const tanHalfFov = isPersp ? Math.tan(THREE.MathUtils.degToRad(cam.fov * 0.5)) : 0;
+  const orthoVisH = !isPersp ? Math.abs(cam.top - cam.bottom) / Math.max(cam.zoom, 1e-4) : 1;
+
+  for (const grp of groups) {
+    if (!grp.visible) continue;
+    for (const child of grp.children) {
+      if (!(child instanceof THREE.Sprite) || !child.userData?.isTextLabel) continue;
+      const { baseHeight, aspect, screenPx } = child.userData as {
+        baseHeight: number;
+        aspect: number;
+        screenPx: number;
+      };
+      let h: number;
+      if (!fixedSize) {
+        h = baseHeight * labelScale;
+      } else if (isPersp) {
+        child.getWorldPosition(_spriteWorldPos);
+        const dist = Math.max(0.25, cam.position.distanceTo(_spriteWorldPos));
+        const visH = 2 * dist * tanHalfFov;
+        h = ((screenPx * labelScale) / safeH) * visH;
+      } else {
+        h = ((screenPx * labelScale) / safeH) * orthoVisH;
+      }
+      child.scale.set(h * aspect, h, 1);
+    }
+  }
+}
+
+function disposeGroup(group: THREE.Group) {
+  group.traverse((obj) => {
+    if (obj instanceof THREE.Mesh || obj instanceof THREE.Line || obj instanceof THREE.Sprite) {
+      if ('geometry' in obj && obj.geometry) {
+        obj.geometry.dispose();
+      }
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      for (const m of mats) {
+        if (!m) continue;
+        if ('map' in m && m.map instanceof THREE.Texture) {
+          m.map.dispose();
+        }
+        m.dispose();
+      }
+    }
+  });
+  group.clear();
+}
+
+export const MoleculeViewport = forwardRef<ViewportHandle, MoleculeViewportProps>(
+  function MoleculeViewport(props, ref) {
+    const {
+      atoms,
+      bonds,
+      dipole,
+      orbitalGrid,
+      showOrbital,
+      isComputingOrbital,
+      moleculeStyle,
+      showAtomLabels,
+      labelFixedSize,
+      labelScale,
+      showAxes,
+      cameraProjection,
+      geometryQuality,
+      showDipole,
+      dipoleConvention,
+      dipoleScale,
+      orbitalMode,
+      isovalue,
+      orbitalOpacity,
+      paletteId,
+      measureMode,
+      selectedAtoms,
+      onToggleAtomSelect,
+      onIsosurfaceStats,
+      onDropFiles,
+      onOpenFilePicker,
+      onLoadDemo,
+      hasDataset,
+      viewportCaption,
+    } = props;
+
+    const mountRef = useRef<HTMLDivElement | null>(null);
+    const [isDragging, setIsDragging] = useState(false);
+    const [contextLost, setContextLost] = useState(false);
+
+    // Persistent mutable Three.js references (never recreated on React prop changes)
+    const threeRef = useRef<{
+      renderer: THREE.WebGLRenderer;
+      scene: THREE.Scene;
+      perspCam: THREE.PerspectiveCamera;
+      orthoCam: THREE.OrthographicCamera;
+      activeCam: THREE.PerspectiveCamera | THREE.OrthographicCamera;
+      controls: OrbitControls;
+      moleculeGroup: THREE.Group;
+      labelGroup: THREE.Group;
+      dipoleGroup: THREE.Group;
+      orbitalGroup: THREE.Group;
+      axesGroup: THREE.Group;
+      measureGroup: THREE.Group;
+      atomMeshes: THREE.Mesh[];
+      center: THREE.Vector3;
+      boundingRadius: number;
+      isSoftwareGl: boolean;
+      requestRender: () => void;
+      animTargetPos: THREE.Vector3 | null;
+      animTargetLook: THREE.Vector3 | null;
+      posMat: THREE.Material | null;
+      negMat: THREE.Material | null;
+      posMesh: THREE.Mesh | null;
+      negMesh: THREE.Mesh | null;
+      projection: CameraProjection;
+    } | null>(null);
+
+    const measureModeRef = useRef(measureMode);
+    measureModeRef.current = measureMode;
+    const onToggleAtomRef = useRef(onToggleAtomSelect);
+    onToggleAtomRef.current = onToggleAtomSelect;
+    const onIsoStatsRef = useRef(onIsosurfaceStats);
+    onIsoStatsRef.current = onIsosurfaceStats;
+    const labelFixedRef = useRef(labelFixedSize);
+    labelFixedRef.current = labelFixedSize;
+    const labelScaleRef = useRef(labelScale);
+    labelScaleRef.current = labelScale;
+
+    // 1. Initialize WebGLRenderer & Scene ONCE
+    useEffect(() => {
+      const container = mountRef.current;
+      if (!container) return;
+
+      const isSoftwareGl = detectSoftwareWebGL();
+      const renderer = new THREE.WebGLRenderer({
+        antialias: !isSoftwareGl,
+        alpha: true,
+        powerPreference: 'high-performance',
+        preserveDrawingBuffer: false,
+      });
+      renderer.outputColorSpace = THREE.SRGBColorSpace;
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = 1.06;
+      renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
+      renderer.shadowMap.enabled = !isSoftwareGl;
+      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      renderer.setClearColor(0xffffff, 1);
+
+      const width = Math.max(container.clientWidth, 300);
+      const height = Math.max(container.clientHeight, 300);
+      renderer.setSize(width, height, false);
+      renderer.domElement.style.width = '100%';
+      renderer.domElement.style.height = '100%';
+      renderer.domElement.style.display = 'block';
+      container.appendChild(renderer.domElement);
+
+      const scene = new THREE.Scene();
+      scene.background = new THREE.Color(0xffffff);
+
+      // Procedural studio environment map (RoomEnvironment)
+      const pmrem = new THREE.PMREMGenerator(renderer);
+      const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+      scene.environment = envTex;
+      scene.environmentIntensity = 0.55;
+      pmrem.dispose();
+
+      // Balanced 3-point warm/cool academic lighting rig
+      const hemi = new THREE.HemisphereLight(0xf8fafc, 0xcbd5e1, 0.75);
+      scene.add(hemi);
+
+      const keyLight = new THREE.DirectionalLight(0xfffaf0, 1.35);
+      keyLight.position.set(8, 12, 10);
+      if (!isSoftwareGl) {
+        keyLight.castShadow = true;
+        keyLight.shadow.mapSize.set(1024, 1024);
+        keyLight.shadow.bias = -0.0005;
+        keyLight.shadow.normalBias = 0.02;
+      }
+      scene.add(keyLight);
+
+      const fillLight = new THREE.DirectionalLight(0xe0f2fe, 0.55);
+      fillLight.position.set(-10, -4, 6);
+      scene.add(fillLight);
+
+      const rimLight = new THREE.DirectionalLight(0xffffff, 0.5);
+      rimLight.position.set(0, 6, -12);
+      scene.add(rimLight);
+
+      const aspect = width / height;
+      const perspCam = new THREE.PerspectiveCamera(38, aspect, 0.05, 500);
+      perspCam.position.set(4.5, 3.2, 6.2);
+
+      const frustum = 6.5;
+      const orthoCam = new THREE.OrthographicCamera(
+        (-frustum * aspect) / 2,
+        (frustum * aspect) / 2,
+        frustum / 2,
+        -frustum / 2,
+        -200,
+        500
+      );
+      orthoCam.position.copy(perspCam.position);
+
+      const controls = new OrbitControls(perspCam, renderer.domElement);
+      controls.enableDamping = !isSoftwareGl;
+      controls.dampingFactor = 0.09;
+      controls.rotateSpeed = 0.85;
+      controls.zoomSpeed = 1.1;
+      controls.panSpeed = 0.8;
+      controls.minDistance = 0.5;
+      controls.maxDistance = 120;
+
+      const moleculeGroup = new THREE.Group();
+      const labelGroup = new THREE.Group();
+      const dipoleGroup = new THREE.Group();
+      const orbitalGroup = new THREE.Group();
+      const axesGroup = new THREE.Group();
+      const measureGroup = new THREE.Group();
+      scene.add(moleculeGroup, dipoleGroup, orbitalGroup, axesGroup, measureGroup, labelGroup);
+
+      // Build clean XYZ axes triad
+      const buildAxes = () => {
+        const len = 1.6;
+        const defs: { dir: THREE.Vector3; color: number; label: string }[] = [
+          { dir: new THREE.Vector3(1, 0, 0), color: 0xdc2626, label: 'X' },
+          { dir: new THREE.Vector3(0, 1, 0), color: 0x16a34a, label: 'Y' },
+          { dir: new THREE.Vector3(0, 0, 1), color: 0x2563eb, label: 'Z' },
+        ];
+        for (const d of defs) {
+          const arrow = new THREE.ArrowHelper(d.dir, new THREE.Vector3(0, 0, 0), len, d.color, 0.24, 0.11);
+          axesGroup.add(arrow);
+          const sp = createTextSprite(d.label, `#${d.color.toString(16).padStart(6, '0')}`, 'rgba(255,255,255,0.85)', 0.28);
+          sp.position.copy(d.dir).multiplyScalar(len + 0.28);
+          axesGroup.add(sp);
+        }
+      };
+      buildAxes();
+
+      // Coalesced render-on-demand loop with software WebGL afterDraw pacing
+      let frameId = 0;
+      let renderBusy = false;
+      let renderDirty = false;
+      let lastTime = performance.now();
+      let disposed = false;
+
+      const afterDraw = (cb: () => void) => {
+        const gl = renderer.getContext() as WebGL2RenderingContext;
+        const sync = gl.fenceSync?.(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+        gl.flush();
+        const poll = () => {
+          if (disposed) return;
+          const status = sync ? gl.getSyncParameter(sync, gl.SYNC_STATUS) : gl.SIGNALED;
+          if (status === gl.UNSIGNALED) {
+            frameId = window.setTimeout(poll, 5);
+          } else {
+            if (sync) gl.deleteSync(sync);
+            frameId = window.setTimeout(cb, 80);
+          }
+        };
+        frameId = window.setTimeout(poll, 5);
+      };
+
+      const requestRender = () => {
+        if (disposed) return;
+        if (renderBusy) {
+          renderDirty = true;
+          return;
+        }
+        renderBusy = true;
+        frameId = requestAnimationFrame((now) => {
+          if (disposed) return;
+          renderDirty = false;
+          const dt = Math.min((now - lastTime) / 1000, 0.05);
+          lastTime = now;
+
+          const ctx = threeRef.current;
+          let needsAnotherFrame = false;
+
+          if (ctx && ctx.animTargetPos && ctx.animTargetLook) {
+            if (isSoftwareGl) {
+              ctx.activeCam.position.copy(ctx.animTargetPos);
+              ctx.controls.target.copy(ctx.animTargetLook);
+              ctx.animTargetPos = null;
+              ctx.animTargetLook = null;
+            } else {
+              const lambda = 10;
+              ctx.activeCam.position.x = THREE.MathUtils.damp(ctx.activeCam.position.x, ctx.animTargetPos.x, lambda, dt);
+              ctx.activeCam.position.y = THREE.MathUtils.damp(ctx.activeCam.position.y, ctx.animTargetPos.y, lambda, dt);
+              ctx.activeCam.position.z = THREE.MathUtils.damp(ctx.activeCam.position.z, ctx.animTargetPos.z, lambda, dt);
+              ctx.controls.target.x = THREE.MathUtils.damp(ctx.controls.target.x, ctx.animTargetLook.x, lambda, dt);
+              ctx.controls.target.y = THREE.MathUtils.damp(ctx.controls.target.y, ctx.animTargetLook.y, lambda, dt);
+              ctx.controls.target.z = THREE.MathUtils.damp(ctx.controls.target.z, ctx.animTargetLook.z, lambda, dt);
+              if (
+                ctx.activeCam.position.distanceTo(ctx.animTargetPos) < 0.01 &&
+                ctx.controls.target.distanceTo(ctx.animTargetLook) < 0.01
+              ) {
+                ctx.activeCam.position.copy(ctx.animTargetPos);
+                ctx.controls.target.copy(ctx.animTargetLook);
+                ctx.animTargetPos = null;
+                ctx.animTargetLook = null;
+              } else {
+                needsAnotherFrame = true;
+              }
+            }
+          }
+
+          if (controls.update()) {
+            needsAnotherFrame = true;
+          }
+
+          const cam = ctx ? ctx.activeCam : perspCam;
+          if (ctx) {
+            updateAllLabelScales(
+              [ctx.labelGroup, ctx.dipoleGroup, ctx.axesGroup, ctx.measureGroup],
+              cam,
+              container.clientHeight,
+              labelFixedRef.current,
+              labelScaleRef.current
+            );
+          }
+          renderer.render(scene, cam);
+
+          const finish = () => {
+            renderBusy = false;
+            if (renderDirty || needsAnotherFrame) requestRender();
+          };
+          if (isSoftwareGl) afterDraw(finish);
+          else finish();
+        });
+      };
+
+      const onControlStart = () => {
+        if (threeRef.current) {
+          threeRef.current.animTargetPos = null;
+          threeRef.current.animTargetLook = null;
+        }
+      };
+      controls.addEventListener('start', onControlStart);
+      controls.addEventListener('change', requestRender);
+
+      // Raycasting click for atom measurement
+      const raycaster = new THREE.Raycaster();
+      let pointerDownPos = { x: 0, y: 0 };
+      const onPointerDown = (e: PointerEvent) => {
+        pointerDownPos = { x: e.clientX, y: e.clientY };
+      };
+      const onPointerUp = (e: PointerEvent) => {
+        if (!measureModeRef.current || !threeRef.current) return;
+        const moved = Math.hypot(e.clientX - pointerDownPos.x, e.clientY - pointerDownPos.y);
+        if (moved > 5) return; // Ignore orbit drags
+        const rect = renderer.domElement.getBoundingClientRect();
+        _pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+        _pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+        raycaster.setFromCamera(_pointer, threeRef.current.activeCam);
+        const hits = raycaster.intersectObjects(threeRef.current.atomMeshes, false);
+        if (hits.length > 0) {
+          const idx = hits[0].object.userData.atomIndex;
+          if (typeof idx === 'number') {
+            onToggleAtomRef.current(idx);
+          }
+        }
+      };
+      renderer.domElement.addEventListener('pointerdown', onPointerDown);
+      renderer.domElement.addEventListener('pointerup', onPointerUp);
+
+      // WebGL context loss resilience
+      const onContextLost = (e: Event) => {
+        e.preventDefault();
+        setContextLost(true);
+      };
+      const onContextRestored = () => {
+        setContextLost(false);
+        requestRender();
+      };
+      renderer.domElement.addEventListener('webglcontextlost', onContextLost);
+      renderer.domElement.addEventListener('webglcontextrestored', onContextRestored);
+
+      // ResizeObserver for responsive split-pane resizing
+      const resizeObserver = new ResizeObserver(() => {
+        if (!container || !threeRef.current) return;
+        const w = Math.max(container.clientWidth, 1);
+        const h = Math.max(container.clientHeight, 1);
+        const a = w / h;
+        perspCam.aspect = a;
+        perspCam.updateProjectionMatrix();
+
+        const r = threeRef.current.boundingRadius * 2.9;
+        orthoCam.left = (-r * a) / 2;
+        orthoCam.right = (r * a) / 2;
+        orthoCam.top = r / 2;
+        orthoCam.bottom = -r / 2;
+        orthoCam.updateProjectionMatrix();
+
+        renderer.setSize(w, h, false);
+        requestRender();
+      });
+      resizeObserver.observe(container);
+
+      threeRef.current = {
+        renderer,
+        scene,
+        perspCam,
+        orthoCam,
+        activeCam: perspCam,
+        controls,
+        moleculeGroup,
+        labelGroup,
+        dipoleGroup,
+        orbitalGroup,
+        axesGroup,
+        measureGroup,
+        atomMeshes: [],
+        center: new THREE.Vector3(),
+        boundingRadius: 2.5,
+        isSoftwareGl,
+        requestRender,
+        animTargetPos: null,
+        animTargetLook: null,
+        posMat: null,
+        negMat: null,
+        posMesh: null,
+        negMesh: null,
+        projection: 'perspective',
+      };
+
+      if (!isSoftwareGl) {
+        renderer.compile(scene, perspCam);
+      }
+      requestRender();
+
+      return () => {
+        disposed = true;
+        cancelAnimationFrame(frameId);
+        clearTimeout(frameId);
+        resizeObserver.disconnect();
+        controls.removeEventListener('start', onControlStart);
+        controls.removeEventListener('change', requestRender);
+        controls.dispose();
+        renderer.domElement.removeEventListener('pointerdown', onPointerDown);
+        renderer.domElement.removeEventListener('pointerup', onPointerUp);
+        renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
+        renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored);
+        disposeGroup(moleculeGroup);
+        disposeGroup(labelGroup);
+        disposeGroup(dipoleGroup);
+        disposeGroup(orbitalGroup);
+        disposeGroup(axesGroup);
+        disposeGroup(measureGroup);
+        envTex.dispose();
+        renderer.dispose();
+        if (renderer.domElement.parentNode === container) {
+          container.removeChild(renderer.domElement);
+        }
+        threeRef.current = null;
+      };
+    }, []);
+
+    // 2. Imperative camera presets & HiDPI screenshot export
+    useImperativeHandle(ref, () => ({
+      setCameraPreset(preset: CameraPreset) {
+        const ctx = threeRef.current;
+        if (!ctx) return;
+        const dist = Math.max(ctx.boundingRadius * 3.1, 4.2);
+        const c = ctx.center;
+        const target = new THREE.Vector3();
+        if (preset === 'x') target.set(c.x + dist, c.y, c.z);
+        else if (preset === 'y') target.set(c.x, c.y + dist, c.z + 0.001);
+        else if (preset === 'z') target.set(c.x, c.y, c.z + dist);
+        else target.set(c.x + dist * 0.62, c.y + dist * 0.44, c.z + dist * 0.72);
+
+        ctx.animTargetPos = target;
+        ctx.animTargetLook = c.clone();
+        if (ctx.activeCam instanceof THREE.OrthographicCamera) {
+          ctx.activeCam.zoom = 1;
+          ctx.activeCam.updateProjectionMatrix();
+        }
+        ctx.requestRender();
+      },
+      async captureScreenshot({ bg, scale }) {
+        const ctx = threeRef.current;
+        const container = mountRef.current;
+        if (!ctx || !container) throw new Error('3D-сцена не инициализирована');
+
+        const { renderer, scene, activeCam } = ctx;
+        const prevBg = scene.background;
+        const prevPixelRatio = renderer.getPixelRatio();
+        const prevClearAlpha = renderer.getClearAlpha();
+        const prevClearColor = new THREE.Color();
+        renderer.getClearColor(prevClearColor);
+
+        const w = Math.max(container.clientWidth, 1);
+        const h = Math.max(container.clientHeight, 1);
+
+        try {
+          if (bg === 'transparent') {
+            scene.background = null;
+            renderer.setClearColor(0x000000, 0);
+          } else if (bg === 'slate') {
+            scene.background = new THREE.Color(0xf8fafc);
+            renderer.setClearColor(0xf8fafc, 1);
+          } else {
+            scene.background = new THREE.Color(0xffffff);
+            renderer.setClearColor(0xffffff, 1);
+          }
+
+          // Cap max canvas dimension to 4096px for WebGL safety across GPUs
+          const maxDim = Math.max(w, h);
+          const safeScale = Math.min(scale, 4096 / maxDim);
+          renderer.setPixelRatio(safeScale);
+          renderer.setSize(w, h, false);
+          updateAllLabelScales(
+            [ctx.labelGroup, ctx.dipoleGroup, ctx.axesGroup, ctx.measureGroup],
+            activeCam,
+            h,
+            labelFixedRef.current,
+            labelScaleRef.current
+          );
+          renderer.render(scene, activeCam);
+
+          const blob = await new Promise<Blob>((resolve, reject) => {
+            renderer.domElement.toBlob(
+              (b) => (b ? resolve(b) : reject(new Error('Не удалось сформировать PNG.'))),
+              'image/png',
+              1.0
+            );
+          });
+          return blob;
+        } finally {
+          scene.background = prevBg;
+          renderer.setClearColor(prevClearColor, prevClearAlpha);
+          renderer.setPixelRatio(prevPixelRatio);
+          renderer.setSize(w, h, false);
+          renderer.render(scene, activeCam);
+        }
+      },
+    }));
+
+    // 3. Camera projection switch (Perspective <-> Orthographic)
+    useEffect(() => {
+      const ctx = threeRef.current;
+      const container = mountRef.current;
+      if (!ctx || !container || ctx.projection === cameraProjection) return;
+
+      const oldCam = ctx.activeCam;
+      const newCam = cameraProjection === 'orthographic' ? ctx.orthoCam : ctx.perspCam;
+      newCam.position.copy(oldCam.position);
+      newCam.quaternion.copy(oldCam.quaternion);
+
+      if (newCam instanceof THREE.OrthographicCamera) {
+        const aspect = Math.max(container.clientWidth, 1) / Math.max(container.clientHeight, 1);
+        const dist = oldCam.position.distanceTo(ctx.controls.target);
+        const frustum = 2 * dist * Math.tan(THREE.MathUtils.degToRad(ctx.perspCam.fov * 0.5));
+        newCam.left = (-frustum * aspect) / 2;
+        newCam.right = (frustum * aspect) / 2;
+        newCam.top = frustum / 2;
+        newCam.bottom = -frustum / 2;
+        newCam.zoom = 1;
+        newCam.updateProjectionMatrix();
+      } else {
+        newCam.updateProjectionMatrix();
+      }
+
+      ctx.activeCam = newCam;
+      ctx.controls.object = newCam;
+      ctx.controls.update();
+      ctx.projection = cameraProjection;
+      ctx.requestRender();
+    }, [cameraProjection]);
+
+    // 4. Rebuild molecule geometry (atoms, split-color bonds, labels)
+    const prevAtomCountRef = useRef<number>(-1);
+    useEffect(() => {
+      const ctx = threeRef.current;
+      if (!ctx) return;
+
+      disposeGroup(ctx.moleculeGroup);
+      disposeGroup(ctx.labelGroup);
+      ctx.atomMeshes = [];
+
+      if (atoms.length === 0) {
+        prevAtomCountRef.current = 0;
+        ctx.requestRender();
+        return;
+      }
+
+      const sphereSegs =
+        geometryQuality === 'ultra' ? 56 : geometryQuality === 'high' ? 36 : 22;
+      const cylSegs =
+        geometryQuality === 'ultra' ? 28 : geometryQuality === 'high' ? 18 : 12;
+
+      const unitSphere = new THREE.SphereGeometry(1, sphereSegs, Math.round(sphereSegs * 0.75));
+      const unitCyl = new THREE.CylinderGeometry(1, 1, 1, cylSegs, 1);
+
+      const matCache = new Map<string, THREE.MeshPhysicalMaterial>();
+      const getAtomMat = (hex: string, isSelected: boolean) => {
+        const key = `${hex}-${isSelected ? 'sel' : 'n'}`;
+        let m = matCache.get(key);
+        if (!m) {
+          m = new THREE.MeshPhysicalMaterial({
+            color: new THREE.Color(hex),
+            roughness: 0.28,
+            metalness: 0.06,
+            clearcoat: 0.35,
+            clearcoatRoughness: 0.25,
+            emissive: isSelected ? new THREE.Color(0x1d4ed8) : new THREE.Color(0x000000),
+            emissiveIntensity: isSelected ? 0.35 : 0,
+          });
+          matCache.set(key, m);
+        }
+        return m;
+      };
+
+      const minB = new THREE.Vector3(Infinity, Infinity, Infinity);
+      const maxB = new THREE.Vector3(-Infinity, -Infinity, -Infinity);
+
+      for (const a of atoms) {
+        const el = getElementBySymbol(a.symbol);
+        const radius =
+          moleculeStyle === 'cpk'
+            ? el.vdwRadius * 0.85
+            : moleculeStyle === 'stick'
+            ? 0.135
+            : Math.max(0.22, el.covalentRadius * 0.52);
+
+        const isSel = selectedAtoms.includes(a.index);
+        const mesh = new THREE.Mesh(unitSphere, getAtomMat(el.cpkColor, isSel));
+        mesh.position.set(a.x, a.y, a.z);
+        mesh.scale.setScalar(radius);
+        mesh.userData.atomIndex = a.index;
+        if (!ctx.isSoftwareGl) {
+          mesh.castShadow = true;
+          mesh.receiveShadow = true;
+        }
+        ctx.moleculeGroup.add(mesh);
+        ctx.atomMeshes.push(mesh);
+
+        // Subtle selection halo ring
+        if (isSel) {
+          const halo = new THREE.Mesh(
+            new THREE.SphereGeometry(radius * 1.24, 24, 18),
+            new THREE.MeshBasicMaterial({
+              color: 0x1d4ed8,
+              wireframe: true,
+              transparent: true,
+              opacity: 0.55,
+            })
+          );
+          halo.position.set(a.x, a.y, a.z);
+          ctx.moleculeGroup.add(halo);
+        }
+
+        if (showAtomLabels) {
+          const sp = createTextSprite(`${a.symbol}${a.index + 1}`, '#0F172A', 'rgba(255,255,255,0.9)', 0.3);
+          sp.position.set(a.x, a.y + radius + 0.24, a.z);
+          ctx.labelGroup.add(sp);
+        }
+
+        minB.x = Math.min(minB.x, a.x);
+        minB.y = Math.min(minB.y, a.y);
+        minB.z = Math.min(minB.z, a.z);
+        maxB.x = Math.max(maxB.x, a.x);
+        maxB.y = Math.max(maxB.y, a.y);
+        maxB.z = Math.max(maxB.z, a.z);
+      }
+
+      // Split-color covalent bonds (skip in CPK mode)
+      if (moleculeStyle !== 'cpk') {
+        const baseBondR = moleculeStyle === 'stick' ? 0.125 : 0.088;
+
+        for (const b of bonds) {
+          const a = atoms[b.from];
+          const c = atoms[b.to];
+          if (!a || !c) continue;
+          const ea = getElementBySymbol(a.symbol);
+          const ec = getElementBySymbol(c.symbol);
+          const matA = getAtomMat(ea.cpkColor, false);
+          const matC = getAtomMat(ec.cpkColor, false);
+
+          _vecA.set(a.x, a.y, a.z);
+          _vecB.set(c.x, c.y, c.z);
+          _dir.subVectors(_vecB, _vecA);
+          const len = _dir.length();
+          if (len < 1e-4) continue;
+          _dir.divideScalar(len);
+          _quat.setFromUnitVectors(_up, _dir);
+
+          // Perpendicular offset vector for double / triple bonds
+          _perp.set(0, 0, 1).cross(_dir);
+          if (_perp.lengthSq() < 1e-4) _perp.set(1, 0, 0).cross(_dir);
+          _perp.normalize();
+
+          const offsets: { shift: number; r: number }[] =
+            b.order >= 2.5
+              ? [
+                  { shift: -0.095, r: baseBondR * 0.62 },
+                  { shift: 0, r: baseBondR * 0.62 },
+                  { shift: 0.095, r: baseBondR * 0.62 },
+                ]
+              : b.order >= 1.5
+              ? [
+                  { shift: -0.068, r: baseBondR * (b.order === 2 ? 0.72 : 0.68) },
+                  { shift: 0.068, r: baseBondR * (b.order === 2 ? 0.72 : 0.52) },
+                ]
+              : [{ shift: 0, r: baseBondR }];
+
+          for (const off of offsets) {
+            const halfLen = len * 0.5;
+            // Half 1: atom A -> midpoint
+            _mid.copy(_vecA).addScaledVector(_dir, halfLen * 0.5).addScaledVector(_perp, off.shift);
+            const m1 = new THREE.Mesh(unitCyl, matA);
+            m1.position.copy(_mid);
+            m1.quaternion.copy(_quat);
+            m1.scale.set(off.r, halfLen, off.r);
+            ctx.moleculeGroup.add(m1);
+
+            // Half 2: midpoint -> atom C
+            _mid.copy(_vecA).addScaledVector(_dir, halfLen * 1.5).addScaledVector(_perp, off.shift);
+            const m2 = new THREE.Mesh(unitCyl, matC);
+            m2.position.copy(_mid);
+            m2.quaternion.copy(_quat);
+            m2.scale.set(off.r, halfLen, off.r);
+            ctx.moleculeGroup.add(m2);
+          }
+        }
+      }
+
+      // Compute center & bounding radius
+      ctx.center.addVectors(minB, maxB).multiplyScalar(0.5);
+      const radius = Math.max(maxB.distanceTo(minB) * 0.5 + 1.2, 2.0);
+      ctx.boundingRadius = radius;
+
+      // Recenter camera only when a new molecule is loaded (atom count changed or was empty)
+      if (prevAtomCountRef.current !== atoms.length) {
+        prevAtomCountRef.current = atoms.length;
+        const dist = Math.max(radius * 2.8, 4.4);
+        ctx.controls.target.copy(ctx.center);
+        ctx.activeCam.position.set(
+          ctx.center.x + dist * 0.56,
+          ctx.center.y + dist * 0.42,
+          ctx.center.z + dist * 0.72
+        );
+        if (ctx.activeCam instanceof THREE.OrthographicCamera && mountRef.current) {
+          const aspect = Math.max(mountRef.current.clientWidth, 1) / Math.max(mountRef.current.clientHeight, 1);
+          const f = radius * 2.9;
+          ctx.activeCam.left = (-f * aspect) / 2;
+          ctx.activeCam.right = (f * aspect) / 2;
+          ctx.activeCam.top = f / 2;
+          ctx.activeCam.bottom = -f / 2;
+          ctx.activeCam.updateProjectionMatrix();
+        }
+        ctx.controls.update();
+      }
+
+      ctx.requestRender();
+    }, [atoms, bonds, moleculeStyle, showAtomLabels, geometryQuality, selectedAtoms]);
+
+    // 5. Axes visibility & label scale refresh
+    useEffect(() => {
+      const ctx = threeRef.current;
+      if (!ctx) return;
+      ctx.axesGroup.visible = showAxes && atoms.length > 0;
+      ctx.requestRender();
+    }, [showAxes, atoms.length, labelFixedSize, labelScale]);
+
+    // 6. Composite 3D Dipole Moment vector
+    useEffect(() => {
+      const ctx = threeRef.current;
+      if (!ctx) return;
+      disposeGroup(ctx.dipoleGroup);
+
+      if (!showDipole || !dipole || dipole.magnitudeDebye < 1e-3 || atoms.length === 0) {
+        ctx.requestRender();
+        return;
+      }
+
+      const [cx, cy, cz] = computeCenterOfMass(atoms);
+      // ORCA outputs physical dipole vector (- -> +). Chemistry arrow points (+ -> -) = reversed.
+      const sign = dipoleConvention === 'chemistry' ? -1 : 1;
+      const dir = new THREE.Vector3(
+        dipole.debye[0] * sign,
+        dipole.debye[1] * sign,
+        dipole.debye[2] * sign
+      ).normalize();
+
+      const totalLen = Math.max(1.2, Math.min(dipole.magnitudeDebye * 1.15, 5.2)) * dipoleScale;
+      const headLen = Math.min(0.55, totalLen * 0.28);
+      const shaftLen = Math.max(0.4, totalLen - headLen);
+
+      const arrowGroup = new THREE.Group();
+      const goldMat = new THREE.MeshPhysicalMaterial({
+        color: 0xd97706,
+        roughness: 0.24,
+        metalness: 0.45,
+        clearcoat: 0.5,
+      });
+      const collarMat = new THREE.MeshPhysicalMaterial({
+        color: 0x92400e,
+        roughness: 0.35,
+        metalness: 0.65,
+      });
+
+      // Shaft centered along +Y from -totalLen/2 to +totalLen/2 - headLen
+      const tailY = -totalLen * 0.45;
+      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.058, 0.058, shaftLen, 20), goldMat);
+      shaft.position.y = tailY + shaftLen * 0.5;
+      arrowGroup.add(shaft);
+
+      // Machined collar ring before arrowhead
+      const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.095, 0.07, 20), collarMat);
+      collar.position.y = tailY + shaftLen;
+      arrowGroup.add(collar);
+
+      // Tapered cone head
+      const head = new THREE.Mesh(new THREE.ConeGeometry(0.165, headLen, 24), goldMat);
+      head.position.y = tailY + shaftLen + headLen * 0.5;
+      arrowGroup.add(head);
+
+      // Chemistry convention tail crossbar (+ symbol on δ+ side)
+      if (dipoleConvention === 'chemistry') {
+        const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.036, 0.34, 14), collarMat);
+        bar.rotation.z = Math.PI / 2;
+        bar.position.y = tailY + 0.16;
+        arrowGroup.add(bar);
+      }
+
+      // Tail cap sphere
+      const cap = new THREE.Mesh(new THREE.SphereGeometry(0.075, 16, 12), collarMat);
+      cap.position.y = tailY;
+      arrowGroup.add(cap);
+
+      arrowGroup.position.set(cx, cy, cz);
+      arrowGroup.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+      ctx.dipoleGroup.add(arrowGroup);
+
+      // Clean floating label near tip
+      const labelPos = new THREE.Vector3(cx, cy, cz).addScaledVector(dir, tailY + totalLen + 0.4);
+      const sp = createTextSprite(
+        `μ = ${dipole.magnitudeDebye.toFixed(2)} D`,
+        '#B45309',
+        'rgba(255,251,235,0.95)',
+        0.34
+      );
+      sp.position.copy(labelPos);
+      ctx.dipoleGroup.add(sp);
+
+      ctx.requestRender();
+    }, [dipole, showDipole, dipoleConvention, dipoleScale, atoms]);
+
+    // 7. Measurement overlay lines (2 atoms = distance, 3 atoms = angle)
+    useEffect(() => {
+      const ctx = threeRef.current;
+      if (!ctx) return;
+      disposeGroup(ctx.measureGroup);
+
+      if (selectedAtoms.length >= 2) {
+        const pts: THREE.Vector3[] = [];
+        for (const idx of selectedAtoms) {
+          const a = atoms[idx];
+          if (a) pts.push(new THREE.Vector3(a.x, a.y, a.z));
+        }
+        if (pts.length >= 2) {
+          const geo = new THREE.BufferGeometry().setFromPoints(pts);
+          const mat = new THREE.LineDashedMaterial({
+            color: 0x1d4ed8,
+            dashSize: 0.12,
+            gapSize: 0.08,
+            depthTest: false,
+          });
+          const line = new THREE.Line(geo, mat);
+          line.computeLineDistances();
+          line.renderOrder = 15;
+          ctx.measureGroup.add(line);
+
+          // Segment distance labels
+          for (let i = 0; i < pts.length - 1; i++) {
+            const d = pts[i].distanceTo(pts[i + 1]);
+            const mid = new THREE.Vector3().addVectors(pts[i], pts[i + 1]).multiplyScalar(0.5);
+            const sp = createTextSprite(`${d.toFixed(3)} Å`, '#1D4ED8', 'rgba(239,246,255,0.96)', 0.3);
+            sp.position.copy(mid);
+            ctx.measureGroup.add(sp);
+          }
+
+          // Valence angle label when 3 atoms selected
+          if (pts.length === 3) {
+            const v1 = new THREE.Vector3().subVectors(pts[0], pts[1]).normalize();
+            const v2 = new THREE.Vector3().subVectors(pts[2], pts[1]).normalize();
+            const deg = THREE.MathUtils.radToDeg(Math.acos(THREE.MathUtils.clamp(v1.dot(v2), -1, 1)));
+            const bis = new THREE.Vector3().addVectors(v1, v2).normalize();
+            const sp = createTextSprite(`${deg.toFixed(1)}°`, '#0F172A', 'rgba(241,245,249,0.96)', 0.32);
+            sp.position.copy(pts[1]).addScaledVector(bis, 0.55);
+            ctx.measureGroup.add(sp);
+          }
+        }
+      }
+      ctx.requestRender();
+    }, [selectedAtoms, atoms]);
+
+    // 8. Extract Marching Tetrahedra isosurfaces when grid or isovalue changes
+    useEffect(() => {
+      const ctx = threeRef.current;
+      if (!ctx) return;
+
+      disposeGroup(ctx.orbitalGroup);
+      ctx.posMesh = null;
+      ctx.negMesh = null;
+      ctx.posMat = null;
+      ctx.negMat = null;
+
+      if (!showOrbital || !orbitalGrid) {
+        onIsoStatsRef.current?.(null);
+        ctx.requestRender();
+        return;
+      }
+
+      const palette = ORBITAL_PALETTES.find((p) => p.id === paletteId) ?? ORBITAL_PALETTES[0];
+      const { positive, negative, triangleCount, extractMs } = extractOrbitalIsosurfaces(
+        orbitalGrid,
+        isovalue
+      );
+
+      const makeMaterial = (hex: string): THREE.Material => {
+        if (orbitalMode === 'wireframe') {
+          return new THREE.MeshBasicMaterial({
+            color: new THREE.Color(hex),
+            wireframe: true,
+            transparent: true,
+            opacity: 0.78,
+          });
+        }
+        const isTrans = orbitalMode === 'translucent';
+        return new THREE.MeshPhysicalMaterial({
+          color: new THREE.Color(hex),
+          roughness: isTrans ? 0.22 : 0.34,
+          metalness: 0.04,
+          clearcoat: isTrans ? 0.45 : 0.25,
+          clearcoatRoughness: 0.2,
+          transparent: isTrans,
+          opacity: isTrans ? orbitalOpacity : 1.0,
+          depthWrite: !isTrans,
+          side: THREE.DoubleSide,
+        });
+      };
+
+      const posMat = makeMaterial(palette.positive);
+      const negMat = makeMaterial(palette.negative);
+
+      const posMesh = new THREE.Mesh(positive, posMat);
+      const negMesh = new THREE.Mesh(negative, negMat);
+      posMesh.renderOrder = 6;
+      negMesh.renderOrder = 6;
+
+      ctx.orbitalGroup.add(posMesh, negMesh);
+      ctx.posMesh = posMesh;
+      ctx.negMesh = negMesh;
+      ctx.posMat = posMat;
+      ctx.negMat = negMat;
+
+      onIsoStatsRef.current?.({ triangles: triangleCount, extractMs });
+      ctx.requestRender();
+      // Only re-extract geometry when grid, showOrbital, or isovalue changes!
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [orbitalGrid, showOrbital, isovalue]);
+
+    // 9. Fast material-only update when mode, opacity, or palette changes (zero re-meshing!)
+    useEffect(() => {
+      const ctx = threeRef.current;
+      if (!ctx || !ctx.posMesh || !ctx.negMesh) return;
+
+      const palette = ORBITAL_PALETTES.find((p) => p.id === paletteId) ?? ORBITAL_PALETTES[0];
+      const makeMaterial = (hex: string): THREE.Material => {
+        if (orbitalMode === 'wireframe') {
+          return new THREE.MeshBasicMaterial({
+            color: new THREE.Color(hex),
+            wireframe: true,
+            transparent: true,
+            opacity: 0.78,
+          });
+        }
+        const isTrans = orbitalMode === 'translucent';
+        return new THREE.MeshPhysicalMaterial({
+          color: new THREE.Color(hex),
+          roughness: isTrans ? 0.22 : 0.34,
+          metalness: 0.04,
+          clearcoat: isTrans ? 0.45 : 0.25,
+          clearcoatRoughness: 0.2,
+          transparent: isTrans,
+          opacity: isTrans ? orbitalOpacity : 1.0,
+          depthWrite: !isTrans,
+          side: THREE.DoubleSide,
+        });
+      };
+
+      ctx.posMat?.dispose();
+      ctx.negMat?.dispose();
+      const posMat = makeMaterial(palette.positive);
+      const negMat = makeMaterial(palette.negative);
+      ctx.posMesh.material = posMat;
+      ctx.negMesh.material = negMat;
+      ctx.posMat = posMat;
+      ctx.negMat = negMat;
+      ctx.requestRender();
+    }, [orbitalMode, orbitalOpacity, paletteId]);
+
+    const handleDragOver = (e: React.DragEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (!isDragging) setIsDragging(true);
+    };
+    const handleDragLeave = (e: React.DragEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.currentTarget.contains(e.relatedTarget as Node)) return;
+      setIsDragging(false);
+    };
+    const handleDrop = (e: React.DragEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      setIsDragging(false);
+      if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+        onDropFiles(e.dataTransfer.files);
+      }
+    };
+
+    return (
+      <div
+        className={`relative flex-1 h-full w-full bg-white overflow-hidden select-none ${
+          measureMode ? 'cursor-crosshair' : 'cursor-grab active:cursor-grabbing'
+        }`}
+        onDragOver={handleDragOver}
+        onDragLeave={handleDragLeave}
+        onDrop={handleDrop}
+      >
+        {/* Isolated empty mount container for WebGL canvas */}
+        <div ref={mountRef} className="absolute inset-0 w-full h-full" />
+
+        {/* Subtle academic top-left caption when dataset is loaded */}
+        {hasDataset && viewportCaption && (
+          <div className="pointer-events-none absolute top-4 left-4 z-10 max-w-md bg-white/90 border border-slate-200 px-3 py-1.5 rounded-md text-xs text-slate-600 font-mono tabular-nums truncate">
+            {viewportCaption}
+          </div>
+        )}
+
+        {/* Orbital computation progress banner (no backdrop-blur over WebGL) */}
+        {isComputingOrbital && (
+          <div className="pointer-events-none absolute top-4 right-4 z-10 flex items-center gap-2 bg-white border border-slate-200 px-3 py-1.5 rounded-md text-xs font-medium text-slate-700 shadow-sm">
+            <span className="inline-block h-3.5 w-3.5 rounded-full border-2 border-[#1D4ED8] border-t-transparent animate-spin" />
+            <span>Вычисление 3D-сетки МО…</span>
+          </div>
+        )}
+
+        {/* Empty Canvas State (configurable startup mode or after clearing canvas) */}
+        {!hasDataset && !contextLost && (
+          <div className="absolute inset-0 z-10 flex items-center justify-center bg-[#F8FAFC] p-6">
+            <div className="w-full max-w-lg rounded-lg border border-dashed border-slate-300 bg-white p-8 text-center">
+              <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-700">
+                <AtomIcon className="h-6 w-6" />
+              </div>
+              <h2 className="text-lg font-semibold text-slate-900">
+                Пустой холст визуализации
+              </h2>
+              <p className="mt-1.5 text-sm text-slate-600 leading-relaxed">
+                Перетащите файлы расчёта ORCA 6.0.0+ сюда или выберите с диска.
+                Поддерживаются{' '}
+                <span className="font-mono text-xs text-slate-800">.out</span>,{' '}
+                <span className="font-mono text-xs text-slate-800">.gbw</span>,{' '}
+                <span className="font-mono text-xs text-slate-800">.json</span>{' '}
+                (orca_2json),{' '}
+                <span className="font-mono text-xs text-slate-800">.molden</span>,{' '}
+                <span className="font-mono text-xs text-slate-800">.cube</span> и{' '}
+                <span className="font-mono text-xs text-slate-800">.xyz</span>.
+              </p>
+
+              <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+                <button
+                  type="button"
+                  onClick={onOpenFilePicker}
+                  className="inline-flex items-center gap-2 rounded-md bg-[#1D4ED8] px-4 py-2 text-sm font-medium text-white hover:bg-[#1E40AF] transition-colors cursor-pointer"
+                >
+                  <Upload className="h-4 w-4" />
+                  Открыть файл расчёта
+                </button>
+              </div>
+
+              <div className="mt-6 pt-5 border-t border-slate-100">
+                <div className="text-xs text-slate-500 mb-2.5">
+                  Или загрузите встроенный пример:
+                </div>
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  {DEMO_CATALOG.map((d) => (
+                    <button
+                      key={d.id}
+                      type="button"
+                      onClick={() => onLoadDemo(d.id)}
+                      className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 hover:text-slate-900 transition-colors cursor-pointer"
+                    >
+                      <FileCode2 className="h-3.5 w-3.5 text-slate-500" />
+                      {d.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Drag & Drop Active Overlay */}
+        {isDragging && (
+          <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center bg-[#1D4ED8]/8 border-2 border-dashed border-[#1D4ED8] m-3 rounded-lg">
+            <div className="bg-white border border-slate-200 px-6 py-4 rounded-lg shadow-sm text-center">
+              <Upload className="h-6 w-6 text-[#1D4ED8] mx-auto mb-2" />
+              <div className="text-sm font-semibold text-slate-900">
+                Отпустите файл ORCA для загрузки
+              </div>
+              <div className="text-xs text-slate-500 font-mono mt-1">
+                .out · .gbw · .json · .molden · .cube · .xyz
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* WebGL Context Lost Fallback */}
+        {contextLost && (
+          <div className="absolute inset-0 z-20 flex items-center justify-center bg-slate-50 p-6 text-center">
+            <div className="max-w-sm rounded-lg border border-slate-200 bg-white p-6">
+              <h3 className="text-sm font-semibold text-slate-900">
+                Контекст WebGL временно приостановлен
+              </h3>
+              <p className="mt-1 text-xs text-slate-600">
+                Ожидание восстановления видеодрайвера. При необходимости обновите страницу.
+              </p>
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
+);
