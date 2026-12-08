@@ -189,7 +189,7 @@ jobs:
           EOF
 
           echo "Deploying ./dist -> ${SCHEME}://${FTP_SERVER}:${PORT} (dir: ${REMOTE_DIR}, mode: ${PROTO})"
-          lftp --env-password -u "${FTP_USERNAME}" -p "${PORT}" "${SCHEME}://${FTP_SERVER}" -f "$LFTP_SCRIPT"
+          lftp --env-password -u "${FTP_USERNAME}" -p "${PORT}" "${SCHEME}://${FTP_SERVER}" < "$LFTP_SCRIPT"
 
       - name: Trigger PHP update webhook (if secrets are configured)
         if: steps.deploy_cfg.outputs.has_webhook == 'true'
