@@ -1,0 +1,70 @@
+# OrcaView — конфигурация Apache для https://orca.kim-g.ru/
+# Все директивы обёрнуты в <IfModule>, чтобы избежать ошибки 500 на shared-хостингах.
+
+Options -Indexes
+
+# Запретить прямой доступ по HTTP к служебным скриптам и локальным конфигам
+<FilesMatch "^(update\.sh|deploy-config\.php|\.env|.*\.example|.*\.log)$">
+  <IfModule mod_authz_core.c>
+    Require all denied
+  </IfModule>
+  <IfModule !mod_authz_core.c>
+    Order allow,deny
+    Deny from all
+  </IfModule>
+</FilesMatch>
+
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+
+  # Не перенаправлять служебную папку Let's Encrypt для продления SSL
+  RewriteRule ^\.well-known/ - [L]
+
+  # Принудительный переход на HTTPS (с учётом Nginx-прокси перед Apache)
+  RewriteCond %{HTTPS} !=on
+  RewriteCond %{HTTP:X-Forwarded-Proto} !https [NC]
+  RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
+
+  # SPA fallback: реальные файлы, папки и PHP-скрипты отдавать как есть
+  RewriteCond %{REQUEST_FILENAME} !-f
+  RewriteCond %{REQUEST_FILENAME} !-d
+  RewriteRule !\.php$ index.html [L]
+</IfModule>
+
+# Корректные MIME-типы для ES-модулей, Web Workers, WASM и PWA-манифеста
+<IfModule mod_mime.c>
+  AddType application/javascript .js .mjs
+  AddType application/manifest+json .webmanifest
+  AddType application/wasm .wasm
+  AddType image/svg+xml .svg
+  AddType font/woff2 .woff2
+</IfModule>
+
+# Сжатие статики для быстрой загрузки
+<IfModule mod_deflate.c>
+  AddOutputFilterByType DEFLATE text/html text/plain text/css text/javascript application/javascript application/json application/manifest+json image/svg+xml application/wasm
+</IfModule>
+
+# Политика кэширования и базовые заголовки безопасности
+<IfModule mod_headers.c>
+  Header always set X-Content-Type-Options "nosniff"
+  Header always set Referrer-Policy "strict-origin-when-cross-origin"
+
+  # Хешированные бандлы JS/CSS и шрифты — кэшируем на 1 год
+  <FilesMatch "\.(js|mjs|css|woff2|wasm)$">
+    Header set Cache-Control "public, max-age=31536000, immutable"
+  </FilesMatch>
+
+  # Иконки и изображения без хеша — 7 дней
+  <FilesMatch "\.(png|svg|ico|webp)$">
+    Header set Cache-Control "public, max-age=604800"
+  </FilesMatch>
+
+  # Точка входа, Service Worker, манифест и build-info — НЕ кэшировать,
+  # чтобы обновления приходили сразу после деплоя (правило идёт последним и переопределяет .js)
+  <FilesMatch "^(index\.html|sw\.js|registerSW\.js|manifest\.webmanifest|build-info\.json)$">
+    Header set Cache-Control "no-cache, no-store, must-revalidate"
+    Header set Pragma "no-cache"
+    Header set Expires "0"
+  </FilesMatch>
+</IfModule>

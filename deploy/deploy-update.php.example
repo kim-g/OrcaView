@@ -1,0 +1,361 @@
+<?php
+/**
+ * OrcaView — защищённый скрипт обновления сайта одной командой (без SSH и FTP).
+ *
+ * Как подключить:
+ * 1. Скопируйте этот файл в корень поддомена orca.kim-g.ru на хостинге под именем:
+ *      deploy-update.php
+ * 2. Замените GITHUB_REPO на ваш репозиторий (например: "myuser/orcaview").
+ * 3. Замените DEPLOY_TOKEN на длинную случайную строку (от 24 символов).
+ *    Пример генерации в PowerShell:
+ *      -join ((48..57)+(65..90)+(97..122) | Get-Random -Count 40 | % {[char]$_})
+ * 4. Запускайте обновление одной командой с Windows:
+ *      curl.exe -sS -X POST "https://orca.kim-g.ru/deploy-update.php" -H "X-Deploy-Token: ВАШ_ТОКЕН"
+ *    Либо добавьте DEPLOY_WEBHOOK_URL и DEPLOY_WEBHOOK_TOKEN в GitHub Secrets для полного автомата.
+ *
+ * ВАЖНО: не загружайте заполненный deploy-update.php обратно в публичный GitHub!
+ */
+
+declare(strict_types=1);
+
+header('Content-Type: application/json; charset=utf-8');
+header('Cache-Control: no-store, no-cache, must-revalidate');
+header('X-Content-Type-Options: nosniff');
+
+// ===================== НАСТРОЙКИ =====================
+const GITHUB_REPO  = 'OWNER/REPO';                       // например: 'ivanov/orcaview'
+const RELEASE_TAG  = 'latest';                           // тег rolling-релиза
+const ASSET_NAME   = 'orcaview-dist.zip';                // имя архива из GitHub Actions
+const DEPLOY_TOKEN = 'CHANGE_ME_TO_LONG_RANDOM_SECRET';  // минимум 24 случайных символа
+const GITHUB_TOKEN = '';                                 // только для приватного репозитория (Contents: Read)
+const MAX_ZIP_BYTES = 52428800;                          // лимит 50 МБ
+// =====================================================
+
+// Опционально: можно вынести секреты в deploy-config.php (закрыт от HTTP через .htaccess)
+$config = [
+    'github_repo'  => GITHUB_REPO,
+    'release_tag'  => RELEASE_TAG,
+    'asset_name'   => ASSET_NAME,
+    'deploy_token' => DEPLOY_TOKEN,
+    'github_token' => GITHUB_TOKEN,
+];
+$externalConfig = __DIR__ . '/deploy-config.php';
+if (is_file($externalConfig)) {
+    $loaded = require $externalConfig;
+    if (is_array($loaded)) {
+        $config = array_merge($config, $loaded);
+    }
+}
+
+function respond(int $code, array $payload): never
+{
+    http_response_code($code);
+    echo json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT);
+    exit;
+}
+
+function removeDirRecursive(string $dir): void
+{
+    if (!is_dir($dir)) {
+        return;
+    }
+    $items = scandir($dir);
+    if ($items === false) {
+        return;
+    }
+    foreach ($items as $item) {
+        if ($item === '.' || $item === '..') {
+            continue;
+        }
+        $path = $dir . DIRECTORY_SEPARATOR . $item;
+        if (is_dir($path) && !is_link($path)) {
+            removeDirRecursive($path);
+        } else {
+            @unlink($path);
+        }
+    }
+    @rmdir($dir);
+}
+
+function copyDirRecursive(string $src, string $dst, array $protectedRootNames): void
+{
+    if (!is_dir($dst) && !mkdir($dst, 0755, true) && !is_dir($dst)) {
+        throw new RuntimeException('Не удалось создать директорию: ' . basename($dst));
+    }
+    $items = scandir($src);
+    if ($items === false) {
+        throw new RuntimeException('Не удалось прочитать временную директорию.');
+    }
+    foreach ($items as $item) {
+        if ($item === '.' || $item === '..') {
+            continue;
+        }
+        if (in_array($item, $protectedRootNames, true)) {
+            continue;
+        }
+        $from = $src . DIRECTORY_SEPARATOR . $item;
+        $to   = $dst . DIRECTORY_SEPARATOR . $item;
+        if (is_dir($from) && !is_link($from)) {
+            copyDirRecursive($from, $to, []);
+        } elseif (is_file($from)) {
+            if (!copy($from, $to)) {
+                throw new RuntimeException('Не удалось скопировать файл: ' . $item);
+            }
+        }
+    }
+}
+
+function downloadFile(string $url, string $destPath, array $headers, int $maxBytes): void
+{
+    $fp = fopen($destPath, 'wb');
+    if ($fp === false) {
+        throw new RuntimeException('Не удалось открыть временный файл для записи.');
+    }
+
+    $downloaded = 0;
+    $ch = curl_init($url);
+    curl_setopt_array($ch, [
+        CURLOPT_FOLLOWLOCATION => true,
+        CURLOPT_MAXREDIRS      => 5,
+        CURLOPT_CONNECTTIMEOUT => 15,
+        CURLOPT_TIMEOUT        => 90,
+        CURLOPT_SSL_VERIFYPEER => true,
+        CURLOPT_SSL_VERIFYHOST => 2,
+        CURLOPT_HTTPHEADER     => $headers,
+        CURLOPT_USERAGENT      => 'OrcaView-PHP-Updater/1.0',
+        CURLOPT_WRITEFUNCTION  => static function ($ch, string $chunk) use ($fp, &$downloaded, $maxBytes): int {
+            $len = strlen($chunk);
+            $downloaded += $len;
+            if ($downloaded > $maxBytes) {
+                return 0; // Прерываем загрузку при превышении лимита
+            }
+            $written = fwrite($fp, $chunk);
+            return $written === false ? 0 : $written;
+        },
+    ]);
+
+    $ok = curl_exec($ch);
+    $status = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+    $err = curl_error($ch);
+    curl_close($ch);
+    fclose($fp);
+
+    if ($ok !== true || $status < 200 || $status >= 300) {
+        @unlink($destPath);
+        throw new RuntimeException("Ошибка загрузки с GitHub (HTTP {$status}): {$err}");
+    }
+}
+
+function fetchJson(string $url, array $headers): array
+{
+    $ch = curl_init($url);
+    curl_setopt_array($ch, [
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_FOLLOWLOCATION => true,
+        CURLOPT_MAXREDIRS      => 5,
+        CURLOPT_CONNECTTIMEOUT => 15,
+        CURLOPT_TIMEOUT        => 30,
+        CURLOPT_SSL_VERIFYPEER => true,
+        CURLOPT_SSL_VERIFYHOST => 2,
+        CURLOPT_HTTPHEADER     => $headers,
+        CURLOPT_USERAGENT      => 'OrcaView-PHP-Updater/1.0',
+    ]);
+    $body = curl_exec($ch);
+    $status = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+    $err = curl_error($ch);
+    curl_close($ch);
+
+    if (!is_string($body) || $status < 200 || $status >= 300) {
+        throw new RuntimeException("Ошибка GitHub API (HTTP {$status}): {$err}");
+    }
+    $decoded = json_decode($body, true);
+    if (!is_array($decoded)) {
+        throw new RuntimeException('Некорректный JSON от GitHub API.');
+    }
+    return $decoded;
+}
+
+// 1. Разрешаем только POST (токен не передаётся в URL и не попадает в логи)
+if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
+    header('Allow: POST');
+    respond(405, ['ok' => false, 'error' => 'Используйте POST-запрос с заголовком X-Deploy-Token.']);
+}
+
+// 2. Проверяем, что скрипт настроен пользователем
+$expectedToken = (string) ($config['deploy_token'] ?? '');
+if ($expectedToken === '' || $expectedToken === 'CHANGE_ME_TO_LONG_RANDOM_SECRET' || strlen($expectedToken) < 24) {
+    respond(500, ['ok' => false, 'error' => 'Скрипт не настроен: задайте DEPLOY_TOKEN длиной от 24 символов.']);
+}
+
+$repo = (string) ($config['github_repo'] ?? '');
+if ($repo === 'OWNER/REPO' || !preg_match('/^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/', $repo)) {
+    respond(500, ['ok' => false, 'error' => 'Скрипт не настроен: укажите GITHUB_REPO в формате owner/repo.']);
+}
+
+// 3. Проверка токена за постоянное время
+$providedToken = (string) ($_SERVER['HTTP_X_DEPLOY_TOKEN'] ?? '');
+if ($providedToken === '' || !hash_equals($expectedToken, $providedToken)) {
+    respond(403, ['ok' => false, 'error' => 'Неверный или отсутствующий заголовок X-Deploy-Token.']);
+}
+
+// 4. Проверка расширений PHP
+if (!extension_loaded('curl') || !class_exists('ZipArchive')) {
+    respond(500, ['ok' => false, 'error' => 'На хостинге должны быть включены расширения PHP: curl и zip.']);
+}
+
+$tmpBase = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'orcaview_upd_' . bin2hex(random_bytes(8));
+$zipPath = $tmpBase . DIRECTORY_SEPARATOR . 'dist.zip';
+$extractDir = $tmpBase . DIRECTORY_SEPARATOR . 'extracted';
+
+try {
+    if (!mkdir($extractDir, 0700, true) && !is_dir($extractDir)) {
+        throw new RuntimeException('Не удалось создать временную папку.');
+    }
+
+    $tag = (string) $config['release_tag'];
+    $assetName = (string) $config['asset_name'];
+    $ghToken = (string) ($config['github_token'] ?? '');
+
+    if ($ghToken !== '') {
+        // Приватный репозиторий: ищем ассет через GitHub Releases API
+        $apiUrl = sprintf('https://api.github.com/repos/%s/releases/tags/%s', $repo, rawurlencode($tag));
+        $release = fetchJson($apiUrl, [
+            'Authorization: Bearer ' . $ghToken,
+            'Accept: application/vnd.github+json',
+        ]);
+        $assetId = null;
+        foreach ($release['assets'] ?? [] as $asset) {
+            if (($asset['name'] ?? '') === $assetName) {
+                $assetId = $asset['id'] ?? null;
+                break;
+            }
+        }
+        if ($assetId === null) {
+            throw new RuntimeException("Файл {$assetName} не найден в релизе {$tag}.");
+        }
+        $downloadUrl = sprintf('https://api.github.com/repos/%s/releases/assets/%s', $repo, rawurlencode((string) $assetId));
+        downloadFile($downloadUrl, $zipPath, [
+            'Authorization: Bearer ' . $ghToken,
+            'Accept: application/octet-stream',
+        ], MAX_ZIP_BYTES);
+    } else {
+        // Публичный репозиторий: прямая ссылка на rolling-релиз
+        $downloadUrl = sprintf(
+            'https://github.com/%s/releases/download/%s/%s',
+            $repo,
+            rawurlencode($tag),
+            rawurlencode($assetName)
+        );
+        downloadFile($downloadUrl, $zipPath, [], MAX_ZIP_BYTES);
+    }
+
+    // 5. Безопасная распаковка ZIP (защита от Zip Slip / path traversal)
+    $zip = new ZipArchive();
+    if ($zip->open($zipPath) !== true) {
+        throw new RuntimeException('Скачанный архив повреждён или не является ZIP.');
+    }
+
+    $realExtractBase = realpath($extractDir);
+    if ($realExtractBase === false) {
+        $zip->close();
+        throw new RuntimeException('Ошибка разрешения временного пути.');
+    }
+
+    for ($i = 0; $i < $zip->numFiles; $i++) {
+        $entry = $zip->getNameIndex($i);
+        if (!is_string($entry) || $entry === '') {
+            continue;
+        }
+        if (
+            str_contains($entry, "\0") ||
+            str_contains($entry, '\\') ||
+            str_starts_with($entry, '/') ||
+            preg_match('#(^|/)\.\.(/|$)#', $entry)
+        ) {
+            $zip->close();
+            throw new RuntimeException('Обнаружен недопустимый путь в архиве: ' . $entry);
+        }
+
+        $targetPath = $realExtractBase . DIRECTORY_SEPARATOR . $entry;
+        if (str_ends_with($entry, '/')) {
+            if (!is_dir($targetPath) && !mkdir($targetPath, 0755, true) && !is_dir($targetPath)) {
+                $zip->close();
+                throw new RuntimeException('Не удалось создать папку при распаковке.');
+            }
+            continue;
+        }
+
+        $parentDir = dirname($targetPath);
+        if (!is_dir($parentDir) && !mkdir($parentDir, 0755, true) && !is_dir($parentDir)) {
+            $zip->close();
+            throw new RuntimeException('Не удалось создать родительскую папку при распаковке.');
+        }
+
+        $stream = $zip->getStream($entry);
+        if ($stream === false) {
+            $zip->close();
+            throw new RuntimeException('Не удалось прочитать файл из архива: ' . $entry);
+        }
+        $out = fopen($targetPath, 'wb');
+        if ($out === false) {
+            fclose($stream);
+            $zip->close();
+            throw new RuntimeException('Не удалось записать распакованный файл: ' . $entry);
+        }
+        stream_copy_to_stream($stream, $out);
+        fclose($stream);
+        fclose($out);
+    }
+    $zip->close();
+
+    // 6. Проверяем целостность сборки перед заменой рабочего сайта
+    if (!is_file($realExtractBase . DIRECTORY_SEPARATOR . 'index.html')) {
+        throw new RuntimeException('В архиве отсутствует index.html. Текущий сайт не изменён.');
+    }
+
+    // 7. Очищаем старые хешированные ассеты и Service Worker
+    $siteRoot = __DIR__;
+    removeDirRecursive($siteRoot . DIRECTORY_SEPARATOR . 'assets');
+    foreach (glob($siteRoot . DIRECTORY_SEPARATOR . 'workbox-*.js') ?: [] as $oldWorkbox) {
+        @unlink($oldWorkbox);
+    }
+    @unlink($siteRoot . DIRECTORY_SEPARATOR . 'sw.js');
+    @unlink($siteRoot . DIRECTORY_SEPARATOR . 'registerSW.js');
+
+    // 8. Копируем новую сборку (включая .htaccess), не трогая скрипты обновления и Let's Encrypt
+    $protected = [
+        basename(__FILE__),
+        'deploy-update.php',
+        'deploy-config.php',
+        'update.sh',
+        '.env',
+        '.user.ini',
+        'php.ini',
+        '.well-known',
+        'cgi-bin',
+    ];
+    copyDirRecursive($realExtractBase, $siteRoot, $protected);
+
+    $buildInfo = null;
+    $buildInfoPath = $siteRoot . DIRECTORY_SEPARATOR . 'build-info.json';
+    if (is_file($buildInfoPath)) {
+        $parsed = json_decode((string) file_get_contents($buildInfoPath), true);
+        if (is_array($parsed)) {
+            $buildInfo = $parsed;
+        }
+    }
+
+    respond(200, [
+        'ok'         => true,
+        'message'    => 'OrcaView успешно обновлён.',
+        'updatedAt'  => gmdate('Y-m-d\TH:i:s\Z'),
+        'build'      => $buildInfo,
+    ]);
+} catch (Throwable $e) {
+    respond(500, [
+        'ok'    => false,
+        'error' => $e->getMessage(),
+    ]);
+} finally {
+    removeDirRecursive($tmpBase);
+}

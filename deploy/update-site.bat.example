@@ -1,0 +1,14 @@
+@echo off
+chcp 65001 >nul
+REM OrcaView — обновление https://orca.kim-g.ru/ двойным кликом с Windows (без Node.js и SSH).
+REM Скопируйте этот файл на рабочий стол как update-site.bat и впишите ваш DEPLOY_TOKEN.
+
+set "SITE_URL=https://orca.kim-g.ru/deploy-update.php"
+set "DEPLOY_TOKEN=CHANGE_ME_TO_LONG_RANDOM_SECRET"
+
+echo Обновление OrcaView на %SITE_URL% ...
+echo.
+curl.exe -sS -X POST "%SITE_URL%" -H "X-Deploy-Token: %DEPLOY_TOKEN%" -H "Accept: application/json"
+echo.
+echo.
+pause
