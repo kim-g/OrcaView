@@ -85,8 +85,28 @@ jobs:
             gh release create latest orcaview-dist.zip --target "${GITHUB_SHA}" --title "OrcaView Latest Build (#${GITHUB_RUN_NUMBER})" --notes "${NOTES}"
           fi
 
+      - name: Check optional auto-deploy secrets
+        id: deploy_cfg
+        env:
+          FTP_SERVER: ${{ secrets.FTP_SERVER }}
+          FTP_USERNAME: ${{ secrets.FTP_USERNAME }}
+          FTP_PASSWORD: ${{ secrets.FTP_PASSWORD }}
+          DEPLOY_WEBHOOK_URL: ${{ secrets.DEPLOY_WEBHOOK_URL }}
+          DEPLOY_WEBHOOK_TOKEN: ${{ secrets.DEPLOY_WEBHOOK_TOKEN }}
+        run: |
+          if [ -n "$FTP_SERVER" ] && [ -n "$FTP_USERNAME" ] && [ -n "$FTP_PASSWORD" ]; then
+            echo "has_ftp=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_ftp=false" >> "$GITHUB_OUTPUT"
+          fi
+          if [ -n "$DEPLOY_WEBHOOK_URL" ] && [ -n "$DEPLOY_WEBHOOK_TOKEN" ]; then
+            echo "has_webhook=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_webhook=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Auto-deploy via FTP/FTPS (if secrets are configured)
-        if: ${{ secrets.FTP_SERVER != '' && secrets.FTP_USERNAME != '' && secrets.FTP_PASSWORD != '' }}
+        if: steps.deploy_cfg.outputs.has_ftp == 'true'
         uses: SamKirkland/FTP-Deploy-Action@v4.3.5
         with:
           server: ${{ secrets.FTP_SERVER }}
@@ -109,7 +129,7 @@ jobs:
             **/cgi-bin/**
 
       - name: Trigger PHP update webhook (if secrets are configured)
-        if: ${{ secrets.DEPLOY_WEBHOOK_URL != '' && secrets.DEPLOY_WEBHOOK_TOKEN != '' }}
+        if: steps.deploy_cfg.outputs.has_webhook == 'true'
         env:
           WEBHOOK_URL: ${{ secrets.DEPLOY_WEBHOOK_URL }}
           WEBHOOK_TOKEN: ${{ secrets.DEPLOY_WEBHOOK_TOKEN }}
