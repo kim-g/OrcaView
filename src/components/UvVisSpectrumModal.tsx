@@ -9,6 +9,8 @@ import {
   UvVisYAxis,
 } from '../types/quantum';
 import { sanitizeFileName, triggerDownload } from '../utils/exporters';
+import { CJK_SVG_FONT_FAMILY, useI18n } from '../i18n';
+import { ExportLangChip } from './LanguageSwitcher';
 
 /**
  * Standard prefactor for Gaussian-broadened molar absorptivity ε (L/(mol·cm)):
@@ -260,6 +262,7 @@ export const UvVisSpectrumModal: React.FC<UvVisSpectrumModalProps> = ({
   onClose,
   onNotify,
 }) => {
+  const { t, tExport, locale } = useI18n();
   const [showSticks, setShowSticks] = useState(true);
   const [showCurveMaxima, setShowCurveMaxima] = useState(true);
   const [showLabelWavelength, setShowLabelWavelength] = useState(true);
@@ -431,7 +434,9 @@ export const UvVisSpectrumModal: React.FC<UvVisSpectrumModalProps> = ({
       const px = mapX(peak.x);
       const anchorY = mapY(peak.y);
       const text =
-        xAxis === 'nm' ? `${peak.x.toFixed(1)} нм` : `${peak.x.toFixed(2)} эВ`;
+        xAxis === 'nm'
+          ? `${peak.x.toFixed(1)} ${tExport('unit.nm')}`
+          : `${peak.x.toFixed(2)} ${tExport('unit.ev')}`;
       const width = Math.max(48, text.length * 6.0 + 10);
       const height = 16;
 
@@ -484,7 +489,11 @@ export const UvVisSpectrumModal: React.FC<UvVisSpectrumModalProps> = ({
       const lines: string[] = [];
       if (showLabelTransition) lines.push(tr.label);
       if (showLabelWavelength) {
-        lines.push(xAxis === 'nm' ? `${tr.wavelengthNm.toFixed(1)} нм` : `${tr.energyEv.toFixed(2)} эВ`);
+        lines.push(
+          xAxis === 'nm'
+            ? `${tr.wavelengthNm.toFixed(1)} ${tExport('unit.nm')}`
+            : `${tr.energyEv.toFixed(2)} ${tExport('unit.ev')}`
+        );
       }
       if (showLabelOrbital && tr.contributions.length > 0) {
         const top = tr.contributions[0];
@@ -522,15 +531,15 @@ export const UvVisSpectrumModal: React.FC<UvVisSpectrumModalProps> = ({
 
   const yAxisTitle =
     yAxis === 'eps'
-      ? 'ε, л·моль⁻¹·см⁻¹'
+      ? tExport('uvModal.yAxisEps')
       : yAxis === 'fosc'
-      ? 'Сила осциллятора f_osc'
-      : 'Отн. интенсивность (норм.)';
+      ? tExport('uvModal.yAxisFosc')
+      : tExport('uvModal.yAxisNorm');
 
   const fwhmText =
     broadeningUnit === 'ev'
-      ? `FWHM = ${fwhmEv.toFixed(2)} эВ`
-      : `FWHM = ${fwhmNm.toFixed(0)} нм`;
+      ? `FWHM = ${fwhmEv.toFixed(2)} ${tExport('unit.ev')}`
+      : `FWHM = ${fwhmNm.toFixed(0)} ${tExport('unit.nm')}`;
 
   const serializeCleanSvg = (): string | null => {
     const el = svgRef.current;
@@ -578,16 +587,16 @@ export const UvVisSpectrumModal: React.FC<UvVisSpectrumModalProps> = ({
     if (!svgText) return;
     const blob = new Blob([svgText], { type: 'image/svg+xml;charset=utf-8' });
     triggerDownload(blob, `${sanitizeFileName(moleculeName)}_uvvis.svg`);
-    onNotify('UV-Vis спектр сохранён в SVG.', 'success');
+    onNotify(t('toast.chartSvgSaved'), 'success');
   };
 
   const handleDownloadPng = async () => {
     try {
       const blob = await renderSvgToPngBlob(exportScale);
       triggerDownload(blob, `${sanitizeFileName(moleculeName)}_uvvis_${exportScale}x.png`);
-      onNotify(`UV-Vis спектр сохранён в PNG (${exportScale}×).`, 'success');
+      onNotify(t('toast.chartPngSaved', { scale: exportScale }), 'success');
     } catch {
-      onNotify('Не удалось экспортировать PNG.', 'error');
+      onNotify(t('toast.shotFailed'), 'error');
     }
   };
 
@@ -595,9 +604,9 @@ export const UvVisSpectrumModal: React.FC<UvVisSpectrumModalProps> = ({
     try {
       const blob = await renderSvgToPngBlob(exportScale);
       await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
-      onNotify(`UV-Vis спектр скопирован в буфер обмена (${exportScale}× PNG).`, 'success');
+      onNotify(t('toast.chartPngCopied', { scale: exportScale }), 'success');
     } catch {
-      onNotify('Копирование PNG доступно по HTTPS или на localhost.', 'error');
+      onNotify(t('toast.chartClipboardFailed'), 'error');
     }
   };
 
@@ -646,7 +655,7 @@ export const UvVisSpectrumModal: React.FC<UvVisSpectrumModalProps> = ({
         <div className="flex items-center justify-between gap-3 px-4 py-3 border-b border-slate-200 bg-[#F8FAFC]">
           <div className="min-w-0">
             <h2 className="text-sm font-semibold text-slate-900 truncate">
-              UV-Vis спектр (TD-DFT) — {moleculeName}
+              {t('uvModal.title')} — {moleculeName}
               <span className="ml-2 font-normal text-xs text-slate-500 font-mono">
                 {formula}
                 {methodLabel ? ` · ${methodLabel}` : ''}
@@ -654,6 +663,7 @@ export const UvVisSpectrumModal: React.FC<UvVisSpectrumModalProps> = ({
             </h2>
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
+            <ExportLangChip />
             <div className="inline-flex p-0.5 bg-slate-100 rounded border border-slate-200 text-[11px] font-mono">
               <button
                 type="button"
@@ -677,11 +687,11 @@ export const UvVisSpectrumModal: React.FC<UvVisSpectrumModalProps> = ({
             <button
               type="button"
               onClick={handleCopyPng}
-              className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
-              title="Скопировать PNG в буфер обмена"
+              className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer whitespace-nowrap"
+              title={t('irModal.copyPng')}
             >
               <ClipboardCopy className="h-3.5 w-3.5 text-slate-500" />
-              Буфер
+              {t('dock.copyClipboard')}
             </button>
             <button
               type="button"
@@ -689,7 +699,7 @@ export const UvVisSpectrumModal: React.FC<UvVisSpectrumModalProps> = ({
               className="inline-flex items-center gap-1 rounded-md bg-[#1D4ED8] px-2.5 py-1.5 text-xs font-medium text-white hover:bg-[#1E40AF] cursor-pointer"
             >
               <Download className="h-3.5 w-3.5" />
-              PNG
+              {t('irModal.savePng')}
             </button>
             <button
               type="button"
@@ -697,13 +707,13 @@ export const UvVisSpectrumModal: React.FC<UvVisSpectrumModalProps> = ({
               className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
             >
               <FileCode2 className="h-3.5 w-3.5 text-slate-500" />
-              SVG
+              {t('irModal.saveSvg')}
             </button>
             <button
               type="button"
               onClick={onClose}
               className="ml-1 rounded-md p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
-              aria-label="Закрыть"
+              aria-label={t('common.close')}
             >
               <X className="h-4 w-4" />
             </button>
@@ -749,9 +759,9 @@ export const UvVisSpectrumModal: React.FC<UvVisSpectrumModalProps> = ({
                 fill="#0F172A"
                 fontSize="12.5"
                 fontWeight="600"
-                fontFamily="Inter, system-ui, -apple-system, sans-serif"
+                fontFamily={CJK_SVG_FONT_FAMILY}
               >
-                {moleculeName} ({formula}) — UV-Vis (TD-DFT)
+                {moleculeName} ({formula}) — {tExport('uvModal.title')}
               </text>
               <text
                 x={W - padR}
@@ -759,11 +769,11 @@ export const UvVisSpectrumModal: React.FC<UvVisSpectrumModalProps> = ({
                 textAnchor="end"
                 fill="#64748B"
                 fontSize="10.2"
-                fontFamily="JetBrains Mono, ui-monospace, monospace"
+                fontFamily={`JetBrains Mono, ui-monospace, ${CJK_SVG_FONT_FAMILY}`}
               >
-                {fwhmText} · {inRangeTransitions.length} перех.
-                {showCurveMaxima && placedCurveMaxima.length > 0 ? ' · ◆ макс. кривой' : ''}
-                {hasStickLabel && placedLabels.length > 0 ? ' · ● переход' : ''}
+                {fwhmText} · n={inRangeTransitions.length}
+                {showCurveMaxima && placedCurveMaxima.length > 0 ? ` · ◆ ${tExport('uvModal.legendMaxima')}` : ''}
+                {hasStickLabel && placedLabels.length > 0 ? ` · ● ${tExport('uvModal.legendSticks')}` : ''}
               </text>
 
               {/* Gridlines */}
@@ -957,7 +967,7 @@ export const UvVisSpectrumModal: React.FC<UvVisSpectrumModalProps> = ({
                 fill="#0F172A"
                 fontSize="11.5"
                 fontWeight="600"
-                fontFamily="Inter, system-ui, -apple-system, sans-serif"
+                fontFamily={CJK_SVG_FONT_FAMILY}
               >
                 {yAxisTitle}
               </text>
@@ -993,9 +1003,9 @@ export const UvVisSpectrumModal: React.FC<UvVisSpectrumModalProps> = ({
                     fill="#475569"
                     fontSize="10.5"
                     fontWeight="600"
-                    fontFamily="Inter, system-ui, -apple-system, sans-serif"
+                    fontFamily={CJK_SVG_FONT_FAMILY}
                   >
-                    f_osc (линии)
+                    {tExport('uvModal.rightAxisFosc')}
                   </text>
                 </g>
               )}
@@ -1030,9 +1040,9 @@ export const UvVisSpectrumModal: React.FC<UvVisSpectrumModalProps> = ({
                 fill="#0F172A"
                 fontSize="11.5"
                 fontWeight="600"
-                fontFamily="Inter, system-ui, -apple-system, sans-serif"
+                fontFamily={CJK_SVG_FONT_FAMILY}
               >
-                {xAxis === 'nm' ? 'Длина волны λ, нм' : 'Энергия возбуждения E, эВ'}
+                {xAxis === 'nm' ? tExport('uvModal.xAxisNm') : tExport('uvModal.xAxisEv')}
               </text>
 
               {/* Interactive crosshair probe (excluded from exported SVG/PNG) */}
@@ -1060,21 +1070,21 @@ export const UvVisSpectrumModal: React.FC<UvVisSpectrumModalProps> = ({
                 <span>
                   λ ={' '}
                   <strong className="text-slate-900">
-                    {(xAxis === 'nm' ? hoverInfo.xVal : EV_NM_PRODUCT / Math.max(hoverInfo.xVal, 0.01)).toFixed(1)} нм
+                    {(xAxis === 'nm' ? hoverInfo.xVal : EV_NM_PRODUCT / Math.max(hoverInfo.xVal, 0.01)).toFixed(1)} {t('unit.nm')}
                   </strong>{' '}
                   · E ={' '}
                   <strong className="text-slate-900">
-                    {(xAxis === 'ev' ? hoverInfo.xVal : EV_NM_PRODUCT / Math.max(hoverInfo.xVal, 1)).toFixed(3)} эВ
+                    {(xAxis === 'ev' ? hoverInfo.xVal : EV_NM_PRODUCT / Math.max(hoverInfo.xVal, 1)).toFixed(3)} {t('unit.ev')}
                   </strong>{' '}
                   · {yAxis === 'eps' ? 'ε' : yAxis === 'fosc' ? 'f' : 'I'} ={' '}
                   <strong className="text-[#1D4ED8]">
-                    {yAxis === 'eps' ? Math.round(hoverInfo.yVal).toLocaleString('ru-RU') : hoverInfo.yVal.toFixed(4)}
+                    {yAxis === 'eps' ? Math.round(hoverInfo.yVal).toLocaleString(locale) : hoverInfo.yVal.toFixed(4)}
                   </strong>
                 </span>
                 {hoverInfo.nearest && (
                   <span className="text-slate-800">
-                    Ближайший: <strong>{hoverInfo.nearest.label}</strong> (
-                    {hoverInfo.nearest.wavelengthNm.toFixed(1)} нм, f ={' '}
+                    <strong>{hoverInfo.nearest.label}</strong> (
+                    {hoverInfo.nearest.wavelengthNm.toFixed(1)} {t('unit.nm')}, f ={' '}
                     {hoverInfo.nearest.fOsc.toFixed(4)}
                     {hoverInfo.nearest.contributions[0]
                       ? `, ${hoverInfo.nearest.contributions[0].shortLabel} ${Math.round(
@@ -1087,11 +1097,14 @@ export const UvVisSpectrumModal: React.FC<UvVisSpectrumModalProps> = ({
               </>
             ) : curveMaxima.length > 0 ? (
               <span className="text-slate-600 truncate">
-                <span className="text-[#9F1239] font-semibold">◆ Максимумы кривой:</span>{' '}
+                <span className="text-[#9F1239] font-semibold">◆ {t('uvModal.legendMaxima')}:</span>{' '}
                 {curveMaxima
                   .slice(0, 6)
                   .map((p) => {
-                    const xStr = xAxis === 'nm' ? `${p.x.toFixed(1)} нм` : `${p.x.toFixed(2)} эВ`;
+                    const xStr =
+                      xAxis === 'nm'
+                        ? `${p.x.toFixed(1)} ${t('unit.nm')}`
+                        : `${p.x.toFixed(2)} ${t('unit.ev')}`;
                     const yStr =
                       yAxis === 'eps'
                         ? `ε=${formatEpsTick(p.y)}`
@@ -1104,7 +1117,7 @@ export const UvVisSpectrumModal: React.FC<UvVisSpectrumModalProps> = ({
               </span>
             ) : (
               <span className="text-slate-400">
-                Наведите курсор на график, чтобы посмотреть λ, E, интенсивность и ближайший переход.
+                λ / E / f_osc
               </span>
             )}
           </div>
@@ -1114,7 +1127,7 @@ export const UvVisSpectrumModal: React.FC<UvVisSpectrumModalProps> = ({
             {/* Gaussian broadening */}
             <div className="rounded-md border border-slate-200 bg-[#F8FAFC] p-3 space-y-2">
               <div className="flex items-center justify-between">
-                <span className="font-semibold text-slate-800">Гауссиан (FWHM)</span>
+                <span className="font-semibold text-slate-800">{t('uvModal.broadening')}</span>
                 <div className="inline-flex p-0.5 bg-slate-200/70 rounded text-[11px] font-mono">
                   <button
                     type="button"
@@ -1125,7 +1138,7 @@ export const UvVisSpectrumModal: React.FC<UvVisSpectrumModalProps> = ({
                         : 'text-slate-600'
                     }`}
                   >
-                    эВ
+                    {t('unit.ev')}
                   </button>
                   <button
                     type="button"
@@ -1136,7 +1149,7 @@ export const UvVisSpectrumModal: React.FC<UvVisSpectrumModalProps> = ({
                         : 'text-slate-600'
                     }`}
                   >
-                    нм
+                    {t('unit.nm')}
                   </button>
                 </div>
               </div>
@@ -1152,7 +1165,7 @@ export const UvVisSpectrumModal: React.FC<UvVisSpectrumModalProps> = ({
                     className="flex-1 accent-[#1D4ED8]"
                   />
                   <span className="font-mono tabular-nums text-slate-800 w-16 text-right">
-                    {fwhmEv.toFixed(2)} эВ
+                    {fwhmEv.toFixed(2)} {t('unit.ev')}
                   </span>
                 </div>
               ) : (
@@ -1167,7 +1180,7 @@ export const UvVisSpectrumModal: React.FC<UvVisSpectrumModalProps> = ({
                     className="flex-1 accent-[#1D4ED8]"
                   />
                   <span className="font-mono tabular-nums text-slate-800 w-16 text-right">
-                    {fwhmNm.toFixed(0)} нм
+                    {fwhmNm.toFixed(0)} {t('unit.nm')}
                   </span>
                 </div>
               )}
@@ -1179,7 +1192,7 @@ export const UvVisSpectrumModal: React.FC<UvVisSpectrumModalProps> = ({
                     onChange={(e) => setShowSticks(e.target.checked)}
                     className="accent-[#1D4ED8]"
                   />
-                  Вертикальные линии
+                  {t('uvModal.showSticks')}
                 </label>
                 {xAxis === 'nm' && (
                   <label className="inline-flex items-center gap-1.5 cursor-pointer">
@@ -1189,7 +1202,7 @@ export const UvVisSpectrumModal: React.FC<UvVisSpectrumModalProps> = ({
                       onChange={(e) => setShowVisibleStrip(e.target.checked)}
                       className="accent-[#1D4ED8]"
                     />
-                    Видимая полоса
+                    {t('uvModal.showVisBand')}
                   </label>
                 )}
                 {hasTriplets && (
@@ -1200,7 +1213,7 @@ export const UvVisSpectrumModal: React.FC<UvVisSpectrumModalProps> = ({
                       onChange={(e) => setIncludeTriplets(e.target.checked)}
                       className="accent-[#1D4ED8]"
                     />
-                    Триплеты (Tₙ)
+                    {t('uvModal.showTriplets')} (Tₙ)
                   </label>
                 )}
               </div>
@@ -1209,7 +1222,9 @@ export const UvVisSpectrumModal: React.FC<UvVisSpectrumModalProps> = ({
             {/* Axes & range */}
             <div className="rounded-md border border-slate-200 bg-[#F8FAFC] p-3 space-y-2">
               <div className="flex items-center justify-between gap-2">
-                <span className="font-semibold text-slate-800">Оси</span>
+                <span className="font-semibold text-slate-800">
+                  {t('uvModal.xLabel')} / {t('uvModal.yLabel')}
+                </span>
                 <div className="inline-flex p-0.5 bg-slate-200/70 rounded text-[11px] font-mono">
                   <button
                     type="button"
@@ -1218,7 +1233,7 @@ export const UvVisSpectrumModal: React.FC<UvVisSpectrumModalProps> = ({
                       xAxis === 'nm' ? 'bg-white text-slate-900 font-semibold shadow-xs' : 'text-slate-600'
                     }`}
                   >
-                    X: нм
+                    X: {t('unit.nm')}
                   </button>
                   <button
                     type="button"
@@ -1227,7 +1242,7 @@ export const UvVisSpectrumModal: React.FC<UvVisSpectrumModalProps> = ({
                       xAxis === 'ev' ? 'bg-white text-slate-900 font-semibold shadow-xs' : 'text-slate-600'
                     }`}
                   >
-                    X: эВ
+                    X: {t('unit.ev')}
                   </button>
                 </div>
               </div>
@@ -1257,7 +1272,7 @@ export const UvVisSpectrumModal: React.FC<UvVisSpectrumModalProps> = ({
                     yAxis === 'norm' ? 'bg-white text-slate-900 font-semibold shadow-xs' : 'text-slate-600'
                   }`}
                 >
-                  Y: 0…1
+                  Y: {t('uvModal.scaleNorm')}
                 </button>
               </div>
               <div className="flex items-center gap-2 text-[11px]">
@@ -1268,7 +1283,7 @@ export const UvVisSpectrumModal: React.FC<UvVisSpectrumModalProps> = ({
                     onChange={(e) => handleToggleAutoRange(e.target.checked)}
                     className="accent-[#1D4ED8]"
                   />
-                  Авто
+                  {t('common.auto')}
                 </label>
                 {!autoRange ? (
                   <div className="flex items-center gap-1 flex-1 font-mono">
@@ -1277,7 +1292,7 @@ export const UvVisSpectrumModal: React.FC<UvVisSpectrumModalProps> = ({
                       value={manualMinX}
                       onChange={(e) => setManualMinX(e.target.value)}
                       className="w-full rounded border border-slate-300 bg-white px-1.5 py-0.5 text-[11px]"
-                      aria-label="Минимум X"
+                      aria-label="Min X"
                     />
                     <span className="text-slate-400">–</span>
                     <input
@@ -1285,12 +1300,12 @@ export const UvVisSpectrumModal: React.FC<UvVisSpectrumModalProps> = ({
                       value={manualMaxX}
                       onChange={(e) => setManualMaxX(e.target.value)}
                       className="w-full rounded border border-slate-300 bg-white px-1.5 py-0.5 text-[11px]"
-                      aria-label="Максимум X"
+                      aria-label="Max X"
                     />
                   </div>
                 ) : (
                   <span className="text-slate-500 font-mono tabular-nums ml-auto">
-                    {minX}–{maxX} {xAxis === 'nm' ? 'нм' : 'эВ'}
+                    {minX}–{maxX} {xAxis === 'nm' ? t('unit.nm') : t('unit.ev')}
                   </span>
                 )}
               </div>
@@ -1298,7 +1313,7 @@ export const UvVisSpectrumModal: React.FC<UvVisSpectrumModalProps> = ({
 
             {/* Peak labels */}
             <div className="rounded-md border border-slate-200 bg-[#F8FAFC] p-3 space-y-2">
-              <div className="font-semibold text-slate-800">Подписи пиков</div>
+              <div className="font-semibold text-slate-800">{t('uvModal.labelsGroup')}</div>
               <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-slate-700">
                 <label className="inline-flex items-center gap-1.5 cursor-pointer text-[#9F1239] font-medium">
                   <input
@@ -1307,7 +1322,7 @@ export const UvVisSpectrumModal: React.FC<UvVisSpectrumModalProps> = ({
                     onChange={(e) => setShowCurveMaxima(e.target.checked)}
                     className="accent-[#BE123C]"
                   />
-                  Максимумы кривой
+                  {t('uvModal.lblMaxima')}
                 </label>
                 <label className="inline-flex items-center gap-1.5 cursor-pointer">
                   <input
@@ -1316,7 +1331,7 @@ export const UvVisSpectrumModal: React.FC<UvVisSpectrumModalProps> = ({
                     onChange={(e) => setShowLabelWavelength(e.target.checked)}
                     className="accent-[#1D4ED8]"
                   />
-                  {xAxis === 'nm' ? 'Длина волны (λ)' : 'Энергия (эВ)'}
+                  {xAxis === 'nm' ? t('uvModal.lblWavelength') : t('uvModal.xAxisEv')}
                 </label>
                 <label className="inline-flex items-center gap-1.5 cursor-pointer">
                   <input
@@ -1325,7 +1340,7 @@ export const UvVisSpectrumModal: React.FC<UvVisSpectrumModalProps> = ({
                     onChange={(e) => setShowLabelTransition(e.target.checked)}
                     className="accent-[#1D4ED8]"
                   />
-                  Переходы (S0→S1)
+                  {t('uvModal.lblTransition')}
                 </label>
                 <label className="inline-flex items-center gap-1.5 cursor-pointer">
                   <input
@@ -1334,12 +1349,12 @@ export const UvVisSpectrumModal: React.FC<UvVisSpectrumModalProps> = ({
                     onChange={(e) => setShowLabelOrbital(e.target.checked)}
                     className="accent-[#1D4ED8]"
                   />
-                  Орбитали (H→L)
+                  {t('uvModal.lblOrbitals')}
                 </label>
               </div>
               {hasStickLabel && (
                 <div className="flex items-center gap-2 text-[11px] pt-0.5">
-                  <span className="text-slate-500 whitespace-nowrap">Порог f:</span>
+                  <span className="text-slate-500 whitespace-nowrap">{t('uvModal.minFosc')}:</span>
                   <input
                     type="range"
                     min={0}
@@ -1356,7 +1371,7 @@ export const UvVisSpectrumModal: React.FC<UvVisSpectrumModalProps> = ({
                     value={maxLabels}
                     onChange={(e) => setMaxLabels(Number.parseInt(e.target.value, 10))}
                     className="rounded border border-slate-300 bg-white px-1 py-0.5 text-[11px] font-mono text-slate-700"
-                    title="Максимум подписей"
+                    title="Max labels"
                   >
                     <option value={4}>≤4</option>
                     <option value={6}>≤6</option>

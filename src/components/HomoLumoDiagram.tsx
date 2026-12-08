@@ -1,6 +1,7 @@
 import React from 'react';
 import { FrontierInfo, MolecularOrbital } from '../types/quantum';
 import { getOrbitalRoleLabel } from '../quantum/analysis';
+import { useI18n } from '../i18n';
 
 interface HomoLumoDiagramProps {
   orbitals: MolecularOrbital[];
@@ -17,6 +18,7 @@ export const HomoLumoDiagram: React.FC<HomoLumoDiagramProps> = ({
   canRenderOrbital,
   onSelectOrbital,
 }) => {
+  const { t } = useI18n();
   const spinOrbs = orbitals
     .filter((o) => o.spin === frontier.spin && !o.cubeGrid)
     .sort((a, b) => a.index - b.index);
@@ -91,17 +93,17 @@ export const HomoLumoDiagram: React.FC<HomoLumoDiagramProps> = ({
     <div className="rounded-md border border-slate-200 bg-[#F8FAFC] p-2">
       <div className="flex items-center justify-between px-1 mb-1">
         <span className="text-[11px] font-medium text-slate-600">
-          Диаграмма уровней (эВ)
+          {t('hl.title')}
         </span>
         <span className="text-[10px] font-mono text-slate-400">
-          клик — рендер МО
+          {t('hl.hint')}
         </span>
       </div>
       <svg
         viewBox={`0 0 ${width} ${height}`}
         className="w-full h-auto block"
         role="img"
-        aria-label="Диаграмма энергетических уровней HOMO-LUMO"
+        aria-label={t('hl.aria')}
       >
         {/* Subtle vertical energy axis */}
         <line x1="58" y1="10" x2="58" y2={height - 10} stroke="#CBD5E1" strokeWidth="1" />

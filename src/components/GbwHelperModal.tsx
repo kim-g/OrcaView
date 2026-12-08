@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Check, Copy, Download, Terminal, X } from 'lucide-react';
 import { GbwInspectionInfo } from '../types/quantum';
+import { useI18n } from '../i18n';
 
 interface GbwHelperModalProps {
   open: boolean;
@@ -9,6 +10,7 @@ interface GbwHelperModalProps {
 }
 
 export const GbwHelperModal: React.FC<GbwHelperModalProps> = ({ open, info, onClose }) => {
+  const { t } = useI18n();
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   if (!open) return null;
@@ -17,26 +19,26 @@ export const GbwHelperModal: React.FC<GbwHelperModalProps> = ({ open, info, onCl
   const commands = [
     {
       id: 'json',
-      title: '1. Рекомендуется (ORCA 6.0+): экспорт в JSON через orca_2json',
-      desc: 'Официальная утилита ORCA 6 — сохраняет координаты, полный базис GTO и матрицу коэффициентов всех МО.',
+      title: t('gbw.cmd1Title'),
+      desc: t('gbw.cmd1Desc'),
       cmd: `orca_2json ${base}.gbw -json`,
     },
     {
       id: 'molden',
-      title: '2. Альтернатива: экспорт в Molden через orca_2mkl',
-      desc: 'Создаёт текстовый файл .molden.input, который поддерживается OrcaView напрямую.',
+      title: t('gbw.cmd2Title'),
+      desc: t('gbw.cmd2Desc'),
       cmd: `orca_2mkl ${base} -molden`,
     },
     {
       id: 'cube',
-      title: '3. Готовая 3D-сетка орбитали: Gaussian .cube через orca_plot',
-      desc: 'Позволяет сохранить отдельную орбиталь с заданной сеткой и сразу открыть её в OrcaView.',
+      title: t('gbw.cmd3Title'),
+      desc: t('gbw.cmd3Desc'),
       cmd: `orca_plot ${base}.gbw -i`,
     },
     {
       id: 'out',
-      title: '4. Печать орбиталей прямо в .out при запуске расчёта ORCA',
-      desc: 'Добавьте ключевые слова в строку ввода (.inp) — тогда .out откроется с 3D-орбиталями без конвертации.',
+      title: t('gbw.cmd4Title'),
+      desc: t('gbw.cmd4Desc'),
       cmd: `! B3LYP def2-TZVP Opt PrintBasis PrintMOs`,
     },
   ];
@@ -96,10 +98,10 @@ export const GbwHelperModal: React.FC<GbwHelperModalProps> = ({ open, info, onCl
             <Terminal className="h-5 w-5 text-[#1D4ED8] shrink-0" />
             <div>
               <h2 className="text-base font-semibold text-slate-900">
-                Работа с бинарными файлами .gbw (ORCA 6.0.0+)
+                {t('gbw.title')}
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                Официальная спецификация бинарного .gbw закрыта разработчиками ORCA.
+                {t('gbw.subtitle')}
               </p>
             </div>
           </div>
@@ -107,7 +109,7 @@ export const GbwHelperModal: React.FC<GbwHelperModalProps> = ({ open, info, onCl
             type="button"
             onClick={onClose}
             className="p-1.5 rounded-md text-slate-400 hover:bg-slate-100 hover:text-slate-700 cursor-pointer"
-            aria-label="Закрыть"
+            aria-label={t('common.close')}
           >
             <X className="h-4 w-4" />
           </button>
@@ -117,24 +119,23 @@ export const GbwHelperModal: React.FC<GbwHelperModalProps> = ({ open, info, onCl
           {info && (
             <div className="rounded-md border border-slate-200 bg-[#F8FAFC] p-3 text-xs space-y-1 font-mono">
               <div className="font-sans font-semibold text-slate-800">
-                Инспекция файла: {info.fileName}
+                {t('gbw.inspect', { name: info.fileName })}
               </div>
               <div className="text-slate-600 tabular-nums">
-                Размер: {(info.fileSizeBytes / 1024).toFixed(1)} КБ · Заголовок: {info.headerMagicHex.slice(0, 23)}…
+                {t('gbw.sizeHeader', {
+                  size: (info.fileSizeBytes / 1024).toFixed(1),
+                  magic: info.headerMagicHex.slice(0, 23),
+                })}
               </div>
               {info.detectedHints.length > 0 && (
                 <div className="text-slate-600">
-                  Найденные метки: {info.detectedHints.join(' · ')}
+                  {t('gbw.hints', { hints: info.detectedHints.join(' · ') })}
                 </div>
               )}
             </div>
           )}
 
-          <p className="text-xs text-slate-600 leading-relaxed">
-            Чтобы гарантировать точный рендер орбиталей без ошибок смещения между версиями ORCA 6.0.x,
-            конвертируйте <code>.gbw</code> штатной утилитой из папки ORCA и перетащите полученный файл
-            в окно OrcaView (при открытом <code>.out</code> данные автоматически объединятся).
-          </p>
+          <p className="text-xs text-slate-600 leading-relaxed">{t('gbw.intro')}</p>
 
           <div className="space-y-3">
             {commands.map((c) => (
@@ -151,12 +152,12 @@ export const GbwHelperModal: React.FC<GbwHelperModalProps> = ({ open, info, onCl
                     {copiedKey === c.id ? (
                       <>
                         <Check className="h-3.5 w-3.5 text-emerald-400" />
-                        Скопировано
+                        {t('common.copied')}
                       </>
                     ) : (
                       <>
                         <Copy className="h-3.5 w-3.5" />
-                        Копировать
+                        {t('common.copy')}
                       </>
                     )}
                   </button>
@@ -173,14 +174,14 @@ export const GbwHelperModal: React.FC<GbwHelperModalProps> = ({ open, info, onCl
             className="inline-flex items-center gap-2 rounded-md border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-50 cursor-pointer"
           >
             <Download className="h-3.5 w-3.5 text-[#1D4ED8]" />
-            Скачать Windows .bat (Drag &amp; Drop)
+            {t('gbw.downloadBat')}
           </button>
           <button
             type="button"
             onClick={onClose}
             className="rounded-md bg-slate-900 px-4 py-1.5 text-xs font-medium text-white hover:bg-slate-800 cursor-pointer"
           >
-            Закрыть
+            {t('common.close')}
           </button>
         </div>
       </div>

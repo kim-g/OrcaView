@@ -16,6 +16,7 @@ import {
   ScreenshotBackground,
 } from '../types/quantum';
 import type { CameraPreset } from './MoleculeViewport';
+import { useI18n } from '../i18n';
 
 interface BottomDockProps {
   visible: boolean;
@@ -70,6 +71,7 @@ export const BottomDock: React.FC<BottomDockProps> = (props) => {
     isExporting,
   } = props;
 
+  const { t } = useI18n();
   const [showShotOpts, setShowShotOpts] = useState(false);
 
   return (
@@ -78,7 +80,7 @@ export const BottomDock: React.FC<BottomDockProps> = (props) => {
       {visible && showShotOpts && (
         <div className="pointer-events-auto mb-2 self-end rounded-md border border-slate-200 bg-white p-3 shadow-lg text-xs space-y-2.5 w-64">
           <div className="flex items-center justify-between">
-            <span className="font-semibold text-slate-800">Параметры скриншота</span>
+            <span className="font-semibold text-slate-800">{t('dock.shotSettings')}</span>
             <button
               type="button"
               onClick={() => setShowShotOpts(false)}
@@ -88,13 +90,13 @@ export const BottomDock: React.FC<BottomDockProps> = (props) => {
             </button>
           </div>
           <div className="space-y-1">
-            <div className="text-[11px] text-slate-500">Фон изображения</div>
+            <div className="text-[11px] text-slate-500">{t('dock.shotBg')}</div>
             <div className="grid grid-cols-3 gap-1">
               {(
                 [
-                  { id: 'white', label: 'Белый' },
-                  { id: 'slate', label: 'Сланец' },
-                  { id: 'transparent', label: 'Прозр.' },
+                  { id: 'white', label: t('dock.bgWhite') },
+                  { id: 'slate', label: t('dock.bgSlate') },
+                  { id: 'transparent', label: t('dock.bgTransparent') },
                 ] as const
               ).map((b) => (
                 <button
@@ -113,7 +115,7 @@ export const BottomDock: React.FC<BottomDockProps> = (props) => {
             </div>
           </div>
           <div className="space-y-1">
-            <div className="text-[11px] text-slate-500">Масштаб разрешения (HiDPI)</div>
+            <div className="text-[11px] text-slate-500">{t('dock.shotScale')}</div>
             <div className="grid grid-cols-4 gap-1 font-mono tabular-nums">
               {([1, 2, 3, 4] as const).map((sc) => (
                 <button
@@ -139,17 +141,17 @@ export const BottomDock: React.FC<BottomDockProps> = (props) => {
         type="button"
         onClick={onToggleVisible}
         className="pointer-events-auto mb-1 inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-0.5 text-[11px] font-medium text-slate-500 hover:text-slate-900 shadow-xs transition-colors cursor-pointer whitespace-nowrap"
-        title="Скрыть / показать панели (клавиша H)"
+        title={t('dock.toggleTitle')}
       >
         {visible ? (
           <>
             <ChevronDown className="h-3 w-3" />
-            <span>Скрыть [H]</span>
+            <span>{t('dock.hide')}</span>
           </>
         ) : (
           <>
             <ChevronUp className="h-3 w-3" />
-            <span>Панель [H]</span>
+            <span>{t('dock.panel')}</span>
           </>
         )}
       </button>
@@ -161,9 +163,9 @@ export const BottomDock: React.FC<BottomDockProps> = (props) => {
           <div className="inline-flex p-0.5 bg-slate-100 rounded-md">
             {(
               [
-                { id: 'ball-and-stick', label: 'Шар-ст.' },
-                { id: 'stick', label: 'Стержни' },
-                { id: 'cpk', label: 'CPK' },
+                { id: 'ball-and-stick', label: t('dock.styleBallStick') },
+                { id: 'stick', label: t('dock.styleStick') },
+                { id: 'cpk', label: t('dock.styleCpk') },
               ] as const
             ).map((s) => (
               <button
@@ -193,8 +195,8 @@ export const BottomDock: React.FC<BottomDockProps> = (props) => {
                   ? 'bg-[#EFF6FF] text-[#1D4ED8]'
                   : 'text-slate-500 hover:bg-slate-100 hover:text-slate-900'
               }`}
-              title="Подписи атомов"
-              aria-label="Подписи атомов"
+              title={t('dock.labels')}
+              aria-label={t('dock.labels')}
             >
               <Tag className="h-3.5 w-3.5" />
             </button>
@@ -206,8 +208,8 @@ export const BottomDock: React.FC<BottomDockProps> = (props) => {
                   ? 'bg-[#EFF6FF] text-[#1D4ED8]'
                   : 'text-slate-500 hover:bg-slate-100 hover:text-slate-900'
               }`}
-              title="Оси координат XYZ"
-              aria-label="Оси координат XYZ"
+              title={t('dock.axes')}
+              aria-label={t('dock.axes')}
             >
               <Compass className="h-3.5 w-3.5" />
             </button>
@@ -220,8 +222,8 @@ export const BottomDock: React.FC<BottomDockProps> = (props) => {
                     ? 'bg-amber-50 text-[#D97706]'
                     : 'text-slate-500 hover:bg-slate-100 hover:text-slate-900'
                 }`}
-                title="Вектор дипольного момента"
-                aria-label="Вектор дипольного момента"
+                title={t('dock.dipole')}
+                aria-label={t('dock.dipole')}
               >
                 <MoveUpRight className="h-3.5 w-3.5" />
               </button>
@@ -234,8 +236,8 @@ export const BottomDock: React.FC<BottomDockProps> = (props) => {
                   ? 'bg-[#EFF6FF] text-[#1D4ED8]'
                   : 'text-slate-500 hover:bg-slate-100 hover:text-slate-900'
               }`}
-              title="Режим измерения длин связей и углов"
-              aria-label="Измерение геометрии"
+              title={t('dock.measure')}
+              aria-label={t('dock.measureAria')}
             >
               <Ruler className="h-3.5 w-3.5" />
             </button>
@@ -251,7 +253,7 @@ export const BottomDock: React.FC<BottomDockProps> = (props) => {
                 type="button"
                 onClick={() => onCameraPreset(axis)}
                 className="px-2 py-1 rounded-md text-slate-600 hover:bg-slate-100 hover:text-slate-900 uppercase font-medium cursor-pointer"
-                title={`Вид вдоль оси ${axis.toUpperCase()}`}
+                title={t('dock.axisView', { axis: axis.toUpperCase() })}
               >
                 {axis}
               </button>
@@ -260,8 +262,8 @@ export const BottomDock: React.FC<BottomDockProps> = (props) => {
               type="button"
               onClick={() => onCameraPreset('reset')}
               className="p-1.5 rounded-md text-slate-500 hover:bg-slate-100 hover:text-slate-900 cursor-pointer"
-              title="Сбросить камеру (изометрия)"
-              aria-label="Сбросить камеру"
+              title={t('dock.resetCamera')}
+              aria-label={t('dock.resetCamera')}
             >
               <RotateCcw className="h-3.5 w-3.5" />
             </button>
@@ -273,9 +275,9 @@ export const BottomDock: React.FC<BottomDockProps> = (props) => {
                 )
               }
               className="ml-0.5 px-2 py-1 rounded-md border border-slate-200 font-sans text-[11px] font-medium text-slate-600 hover:bg-slate-50 hover:text-slate-900 whitespace-nowrap cursor-pointer"
-              title="Переключить перспективную / ортографическую проекцию"
+              title={t('dock.toggleProjection')}
             >
-              {cameraProjection === 'perspective' ? 'Персп.' : 'Орто'}
+              {cameraProjection === 'perspective' ? t('dock.persp') : t('dock.ortho')}
             </button>
           </div>
 
@@ -288,17 +290,17 @@ export const BottomDock: React.FC<BottomDockProps> = (props) => {
               disabled={isExporting}
               onClick={onCopyScreenshot}
               className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 hover:text-slate-900 disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
-              title="Скопировать скриншот 3D-сцены в буфер обмена"
+              title={t('dock.copyShotTitle')}
             >
               <ClipboardCopy className="h-3.5 w-3.5 text-slate-500" />
-              <span>В буфер</span>
+              <span>{t('dock.copyClipboard')}</span>
             </button>
             <button
               type="button"
               disabled={isExporting}
               onClick={onSaveScreenshot}
               className="inline-flex items-center gap-1.5 rounded-md bg-slate-900 px-2.5 py-1 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
-              title="Сохранить скриншот 3D-сцены в PNG файл"
+              title={t('dock.savePngTitle')}
             >
               <Camera className="h-3.5 w-3.5" />
               <span>PNG {screenshotScale}×</span>
@@ -311,7 +313,7 @@ export const BottomDock: React.FC<BottomDockProps> = (props) => {
                   ? 'border-[#1D4ED8] bg-[#EFF6FF] text-[#1D4ED8]'
                   : 'border-slate-200 text-slate-500 hover:bg-slate-50'
               }`}
-              title="Настройки фона и разрешения скриншота"
+              title={t('dock.shotOptsTitle')}
             >
               ▾
             </button>

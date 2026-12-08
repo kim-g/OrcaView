@@ -1,6 +1,23 @@
-import { AppSettings } from '../types/quantum';
+import { AppSettings, Locale } from '../types/quantum';
 
 const STORAGE_KEY = 'orcaview.settings.v1';
+
+export function detectBrowserLocale(): Locale {
+  if (typeof navigator === 'undefined') return 'en';
+  const candidates =
+    Array.isArray(navigator.languages) && navigator.languages.length > 0
+      ? navigator.languages
+      : navigator.language
+      ? [navigator.language]
+      : [];
+  for (const raw of candidates) {
+    const code = String(raw).toLowerCase().split(/[-_]/)[0];
+    if (code === 'ru' || code === 'en' || code === 'de' || code === 'fr' || code === 'zh') {
+      return code;
+    }
+  }
+  return 'en';
+}
 
 export function getDefaultWorkerCount(): number {
   if (typeof navigator !== 'undefined' && navigator.hardwareConcurrency) {
@@ -11,8 +28,12 @@ export function getDefaultWorkerCount(): number {
 }
 
 export function getFactorySettings(): AppSettings {
+  const detected = detectBrowserLocale();
+  const defaultSep = detected === 'ru' || detected === 'de' || detected === 'fr' ? ',' : '.';
   return {
     version: 1,
+    language: 'auto',
+    exportLanguage: 'ui',
     startupMode: 'demo-formaldehyde',
     autoRenderHomo: true,
     moleculeStyle: 'ball-and-stick',
@@ -32,7 +53,7 @@ export function getFactorySettings(): AppSettings {
     gridResolution: 56,
     workerThreads: getDefaultWorkerCount(),
     gridCacheLimit: 12,
-    decimalSeparator: ',',
+    decimalSeparator: defaultSep,
     irFwhm: 24,
     uvVisBroadeningUnit: 'ev',
     uvVisFwhmEv: 0.3,

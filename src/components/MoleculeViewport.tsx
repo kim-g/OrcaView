@@ -25,6 +25,7 @@ import {
 import { computeCenterOfMass, getElementBySymbol } from '../quantum/elements';
 import { extractOrbitalIsosurfaces } from '../quantum/marchingCubes';
 import { DEMO_CATALOG } from '../quantum/demos';
+import { localizeDemoName, useI18n } from '../i18n';
 
 export type CameraPreset = 'iso' | 'x' | 'y' | 'z' | 'reset';
 
@@ -237,6 +238,7 @@ export const MoleculeViewport = forwardRef<ViewportHandle, MoleculeViewportProps
     } = props;
 
     const mountRef = useRef<HTMLDivElement | null>(null);
+    const { t, locale } = useI18n();
     const [isDragging, setIsDragging] = useState(false);
     const [contextLost, setContextLost] = useState(false);
 
@@ -632,7 +634,7 @@ export const MoleculeViewport = forwardRef<ViewportHandle, MoleculeViewportProps
       async captureScreenshot({ bg, scale }) {
         const ctx = threeRef.current;
         const container = mountRef.current;
-        if (!ctx || !container) throw new Error('3D-сцена не инициализирована');
+        if (!ctx || !container) throw new Error(t('viewport.notInit'));
 
         const { renderer, scene, activeCam } = ctx;
         const prevBg = scene.background;
@@ -672,7 +674,7 @@ export const MoleculeViewport = forwardRef<ViewportHandle, MoleculeViewportProps
 
           const blob = await new Promise<Blob>((resolve, reject) => {
             renderer.domElement.toBlob(
-              (b) => (b ? resolve(b) : reject(new Error('Не удалось сформировать PNG.'))),
+              (b) => (b ? resolve(b) : reject(new Error(t('viewport.pngFailed')))),
               'image/png',
               1.0
             );
@@ -1197,7 +1199,7 @@ export const MoleculeViewport = forwardRef<ViewportHandle, MoleculeViewportProps
         {isComputingOrbital && (
           <div className="pointer-events-none absolute top-4 right-4 z-10 flex items-center gap-2 bg-white border border-slate-200 px-3 py-1.5 rounded-md text-xs font-medium text-slate-700 shadow-sm">
             <span className="inline-block h-3.5 w-3.5 rounded-full border-2 border-[#1D4ED8] border-t-transparent animate-spin" />
-            <span>Вычисление 3D-сетки МО…</span>
+            <span>{t('viewport.computingMo')}</span>
           </div>
         )}
 
@@ -1209,17 +1211,17 @@ export const MoleculeViewport = forwardRef<ViewportHandle, MoleculeViewportProps
                 <AtomIcon className="h-6 w-6" />
               </div>
               <h2 className="text-lg font-semibold text-slate-900">
-                Пустой холст визуализации
+                {t('viewport.emptyTitle')}
               </h2>
               <p className="mt-1.5 text-sm text-slate-600 leading-relaxed">
-                Перетащите файлы расчёта ORCA 6.0.0+ сюда или выберите с диска.
-                Поддерживаются{' '}
+                {t('viewport.emptyDesc')}{' '}
                 <span className="font-mono text-xs text-slate-800">.out</span>,{' '}
                 <span className="font-mono text-xs text-slate-800">.gbw</span>,{' '}
                 <span className="font-mono text-xs text-slate-800">.json</span>{' '}
                 (orca_2json),{' '}
                 <span className="font-mono text-xs text-slate-800">.molden</span>,{' '}
-                <span className="font-mono text-xs text-slate-800">.cube</span> и{' '}
+                <span className="font-mono text-xs text-slate-800">.cube</span>{' '}
+                {t('viewport.emptyAnd')}{' '}
                 <span className="font-mono text-xs text-slate-800">.xyz</span>.
               </p>
 
@@ -1230,13 +1232,13 @@ export const MoleculeViewport = forwardRef<ViewportHandle, MoleculeViewportProps
                   className="inline-flex items-center gap-2 rounded-md bg-[#1D4ED8] px-4 py-2 text-sm font-medium text-white hover:bg-[#1E40AF] transition-colors cursor-pointer"
                 >
                   <Upload className="h-4 w-4" />
-                  Открыть файл расчёта
+                  {t('viewport.openFileBtn')}
                 </button>
               </div>
 
               <div className="mt-6 pt-5 border-t border-slate-100">
                 <div className="text-xs text-slate-500 mb-2.5">
-                  Или загрузите встроенный пример:
+                  {t('viewport.orLoadDemo')}
                 </div>
                 <div className="flex flex-wrap items-center justify-center gap-2">
                   {DEMO_CATALOG.map((d) => (
@@ -1247,7 +1249,7 @@ export const MoleculeViewport = forwardRef<ViewportHandle, MoleculeViewportProps
                       className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 hover:text-slate-900 transition-colors cursor-pointer"
                     >
                       <FileCode2 className="h-3.5 w-3.5 text-slate-500" />
-                      {d.label}
+                      {localizeDemoName(d.id, locale)}
                     </button>
                   ))}
                 </div>
@@ -1262,7 +1264,7 @@ export const MoleculeViewport = forwardRef<ViewportHandle, MoleculeViewportProps
             <div className="bg-white border border-slate-200 px-6 py-4 rounded-lg shadow-sm text-center">
               <Upload className="h-6 w-6 text-[#1D4ED8] mx-auto mb-2" />
               <div className="text-sm font-semibold text-slate-900">
-                Отпустите файл ORCA для загрузки
+                {t('viewport.dropHere')}
               </div>
               <div className="text-xs text-slate-500 font-mono mt-1">
                 .out · .gbw · .json · .molden · .cube · .xyz
@@ -1276,10 +1278,10 @@ export const MoleculeViewport = forwardRef<ViewportHandle, MoleculeViewportProps
           <div className="absolute inset-0 z-20 flex items-center justify-center bg-slate-50 p-6 text-center">
             <div className="max-w-sm rounded-lg border border-slate-200 bg-white p-6">
               <h3 className="text-sm font-semibold text-slate-900">
-                Контекст WebGL временно приостановлен
+                {t('viewport.webglLostTitle')}
               </h3>
               <p className="mt-1 text-xs text-slate-600">
-                Ожидание восстановления видеодрайвера. При необходимости обновите страницу.
+                {t('viewport.webglLostDesc')}
               </p>
             </div>
           </div>

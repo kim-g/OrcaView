@@ -43,6 +43,8 @@ import { HomoLumoDiagram } from './HomoLumoDiagram';
 import { OptConvergenceChart } from './OptConvergenceChart';
 import { FrequenciesTab } from './FrequenciesTab';
 import { UvVisTab } from './UvVisTab';
+import { localizeDemoName, localizePaletteName, useI18n } from '../i18n';
+import { ExportLangChip } from './LanguageSwitcher';
 
 export type InspectorTab = 'orbitals' | 'overview' | 'frequencies' | 'uvvis' | 'tools';
 
@@ -195,7 +197,13 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = (props) => {
     onCopyXyz,
   } = props;
 
+  const { t, locale } = useI18n();
   const severeImagCount = (dataset?.frequencies ?? []).filter((m) => m.freqCm1 < -50).length;
+  const displayName = dataset
+    ? dataset.sourceFormat === 'demo'
+      ? localizeDemoName(dataset.id, locale)
+      : dataset.name
+    : '';
 
   const canRenderOrbital = (mo: MolecularOrbital): boolean => {
     if (mo.cubeGrid) return true;
@@ -243,29 +251,32 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = (props) => {
     <aside className="w-[348px] shrink-0 h-full bg-white border-r border-slate-200 flex flex-col select-none">
       {/* Segmented tab bar + collapse button */}
       <div className="flex items-center justify-between gap-2 px-3 py-2.5 border-b border-slate-200 bg-[#F8FAFC]">
-        <div className="flex flex-1 items-center gap-0.5 p-0.5 bg-slate-200/70 rounded-md">
+        <div className="flex flex-1 items-center gap-0.5 p-0.5 bg-slate-200/70 rounded-md min-w-0">
           {(
             [
-              { id: 'orbitals', label: 'Орбит.' },
-              { id: 'overview', label: 'Обзор' },
-              { id: 'frequencies', label: 'ИК', warn: severeImagCount > 0 },
-              { id: 'uvvis', label: 'UV-Vis' },
-              { id: 'tools', label: 'Инстр.' },
+              { id: 'orbitals', label: t('tab.orbitals') },
+              { id: 'overview', label: t('tab.overview') },
+              { id: 'frequencies', label: t('tab.ir'), warn: severeImagCount > 0 },
+              { id: 'uvvis', label: t('tab.uvvis') },
+              { id: 'tools', label: t('tab.tools') },
             ] as { id: InspectorTab; label: string; warn?: boolean }[]
-          ).map((t) => (
+          ).map((tabItem) => (
             <button
-              key={t.id}
+              key={tabItem.id}
               type="button"
-              onClick={() => onTabChange(t.id)}
-              className={`flex-1 px-1 py-1 text-[11px] font-medium rounded-[5px] transition-colors whitespace-nowrap cursor-pointer ${
-                activeTab === t.id
+              onClick={() => onTabChange(tabItem.id)}
+              className={`flex-1 min-w-0 px-1 py-1 text-[11px] font-medium rounded-[5px] transition-colors truncate whitespace-nowrap cursor-pointer ${
+                activeTab === tabItem.id
                   ? 'bg-white text-slate-900 shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              {t.label}
-              {t.warn && (
-                <span className="ml-0.5 text-rose-600 font-bold" title="Обнаружены мнимые частоты < −50 см⁻¹">
+              {tabItem.label}
+              {tabItem.warn && (
+                <span
+                  className="ml-0.5 text-rose-600 font-bold"
+                  title={t('freq.severeTitle', { count: severeImagCount })}
+                >
                   !
                 </span>
               )}
@@ -275,9 +286,9 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = (props) => {
         <button
           type="button"
           onClick={onCollapse}
-          className="p-1.5 rounded-md text-slate-500 hover:bg-slate-200/70 hover:text-slate-900 transition-colors cursor-pointer"
-          title="Свернуть панель (клавиша H)"
-          aria-label="Свернуть инспектор"
+          className="p-1.5 rounded-md text-slate-500 hover:bg-slate-200/70 hover:text-slate-900 transition-colors shrink-0 cursor-pointer"
+          title={t('inspector.collapse')}
+          aria-label={t('inspector.collapse')}
         >
           <ChevronLeft className="h-4 w-4" />
         </button>
@@ -287,10 +298,9 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = (props) => {
       <div className="flex-1 overflow-y-auto px-4 py-3.5 space-y-5">
         {!dataset ? (
           <div className="py-10 text-center space-y-3">
-            <p className="text-sm font-medium text-slate-700">Молекула не загружена</p>
+            <p className="text-sm font-medium text-slate-700">{t('inspector.emptyTitle')}</p>
             <p className="text-xs text-slate-500 leading-relaxed">
-              Откройте файл ORCA 6.0.0+ (<code>.out</code>, <code>.gbw</code>, <code>.json</code>,{' '}
-              <code>.molden</code>, <code>.cube</code>) или выберите демо-молекулу в верхней панели.
+              {t('inspector.emptyDesc')}
             </p>
             <div className="pt-2 flex flex-col gap-2">
               <button
@@ -299,7 +309,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = (props) => {
                 className="w-full inline-flex items-center justify-center gap-2 rounded-md bg-[#1D4ED8] px-3 py-2 text-xs font-medium text-white hover:bg-[#1E40AF] cursor-pointer"
               >
                 <FileUp className="h-3.5 w-3.5" />
-                Открыть файл
+                {t('inspector.openFile')}
               </button>
               <button
                 type="button"
@@ -307,7 +317,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = (props) => {
                 className="w-full inline-flex items-center justify-center gap-2 rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100 cursor-pointer"
               >
                 <Wrench className="h-3.5 w-3.5" />
-                Конвертер .gbw (ORCA 6)
+                {t('inspector.gbwHelp')}
               </button>
             </div>
           </div>
@@ -315,13 +325,15 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = (props) => {
           <>
             {/* Compact unboxed dataset title header */}
             <div className="pb-3 border-b border-slate-100">
-              <div className="text-sm font-semibold text-slate-900 truncate" title={dataset.name}>
-                {dataset.name}
+              <div className="text-sm font-semibold text-slate-900 truncate" title={displayName}>
+                {displayName}
               </div>
               <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-slate-500 font-mono tabular-nums">
                 <span>{dataset.formula}</span>
                 <span aria-hidden="true">·</span>
-                <span>{dataset.atoms.length} ат.</span>
+                <span>
+                  {dataset.atoms.length} {t('common.atomsShort')}
+                </span>
                 <span aria-hidden="true">·</span>
                 <span>
                   q={dataset.charge >= 0 ? `+${dataset.charge}` : dataset.charge} / M={dataset.multiplicity}
@@ -347,7 +359,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = (props) => {
                   onClick={onOpenGbwHelper}
                   className="text-xs font-medium text-amber-800 underline underline-offset-2 hover:text-amber-950 cursor-pointer ml-6"
                 >
-                  Инструкция конвертации .gbw →
+                  {t('inspector.gbwHelp')} →
                 </button>
               </div>
             )}
@@ -358,7 +370,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = (props) => {
                 {/* UHF/UKS Spin Channel Switcher */}
                 {dataset.isUnrestricted && (
                   <div className="flex items-center justify-between">
-                    <span className="text-xs font-medium text-slate-600">Спиновый канал</span>
+                    <span className="text-xs font-medium text-slate-600">{t('exp.uvColSpin')}</span>
                     <div className="inline-flex p-0.5 bg-slate-100 rounded-md border border-slate-200">
                       {(['alpha', 'beta'] as const).map((sp) => (
                         <button
@@ -371,7 +383,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = (props) => {
                               : 'text-slate-500 hover:text-slate-800'
                           }`}
                         >
-                          {sp === 'alpha' ? 'α (up)' : 'β (down)'}
+                          {sp === 'alpha' ? t('inspector.spinAlpha') : t('inspector.spinBeta')}
                         </button>
                       ))}
                     </div>
@@ -423,7 +435,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = (props) => {
                         <div className="rounded-md border border-slate-200 bg-white px-3 py-2.5 flex items-baseline justify-between">
                           <div>
                             <div className="text-[11px] font-medium text-slate-500">
-                              Щель ΔE (HOMO–LUMO)
+                              {t('inspector.gap')} ΔE (HOMO–LUMO)
                             </div>
                             <div className="text-[11px] font-mono tabular-nums text-slate-500 mt-0.5">
                               {frontier.gapEh.toFixed(5)} a.u. · {sec.value} {sec.unitLabel}
@@ -454,7 +466,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = (props) => {
                 <div className="pt-2 border-t border-slate-100 space-y-3">
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-semibold text-slate-800">
-                      Изоповерхность 3D
+                      {t('inspector.surfaceMode')} 3D
                     </span>
                     <button
                       type="button"
@@ -464,12 +476,12 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = (props) => {
                       {showOrbital ? (
                         <>
                           <Eye className="h-3.5 w-3.5 text-[#1D4ED8]" />
-                          Показана
+                          {t('common.show')}
                         </>
                       ) : (
                         <>
                           <EyeOff className="h-3.5 w-3.5 text-slate-400" />
-                          Скрыта
+                          {t('common.hide')}
                         </>
                       )}
                     </button>
@@ -479,16 +491,16 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = (props) => {
                   <div className="grid grid-cols-3 gap-1 p-0.5 bg-slate-100 rounded-md border border-slate-200">
                     {(
                       [
-                        { id: 'translucent', label: 'Полупрозр.' },
-                        { id: 'solid', label: 'Сплошная' },
-                        { id: 'wireframe', label: 'Каркас' },
+                        { id: 'translucent', label: t('inspector.modeTranslucent') },
+                        { id: 'solid', label: t('inspector.modeSolid') },
+                        { id: 'wireframe', label: t('inspector.modeWireframe') },
                       ] as const
                     ).map((m) => (
                       <button
                         key={m.id}
                         type="button"
                         onClick={() => onOrbitalModeChange(m.id)}
-                        className={`py-1 text-xs font-medium rounded transition-colors cursor-pointer ${
+                        className={`py-1 text-xs font-medium rounded transition-colors truncate px-1 cursor-pointer ${
                           orbitalMode === m.id
                             ? 'bg-white text-slate-900 shadow-xs'
                             : 'text-slate-600 hover:text-slate-900'
@@ -502,9 +514,9 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = (props) => {
                   {/* Isovalue slider */}
                   <div className="space-y-1">
                     <div className="flex items-center justify-between text-xs">
-                      <span className="text-slate-600">Порог (isovalue)</span>
+                      <span className="text-slate-600">{t('inspector.isovalue')}</span>
                       <span className="font-mono tabular-nums font-medium text-slate-900">
-                        ±{isovalue.toFixed(3)} a.u.
+                        ±{isovalue.toFixed(3)} {t('unit.au')}
                       </span>
                     </div>
                     <input
@@ -522,7 +534,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = (props) => {
                   {orbitalMode === 'translucent' && (
                     <div className="space-y-1">
                       <div className="flex items-center justify-between text-xs">
-                        <span className="text-slate-600">Непрозрачность</span>
+                        <span className="text-slate-600">{t('inspector.opacity')}</span>
                         <span className="font-mono tabular-nums font-medium text-slate-900">
                           {Math.round(orbitalOpacity * 100)}%
                         </span>
@@ -542,7 +554,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = (props) => {
                   {/* Grid resolution (high performance up to 96³) */}
                   {dataset.basisSet && (
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs text-slate-600">Сетка расчёта</span>
+                      <span className="text-xs text-slate-600">{t('inspector.gridRes')}</span>
                       <div className="inline-flex gap-1">
                         {GRID_OPTIONS.map((res) => (
                           <button
@@ -564,14 +576,14 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = (props) => {
 
                   {/* Phase color palettes */}
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs text-slate-600">Палитра фаз (+/−)</span>
+                    <span className="text-xs text-slate-600">{t('inspector.palette')}</span>
                     <div className="flex items-center gap-1.5">
                       {ORBITAL_PALETTES.map((pal) => (
                         <button
                           key={pal.id}
                           type="button"
                           onClick={() => onPaletteChange(pal.id)}
-                          title={pal.name}
+                          title={localizePaletteName(pal.id, locale)}
                           className={`flex h-5 w-8 overflow-hidden rounded border transition-transform cursor-pointer ${
                             paletteId === pal.id
                               ? 'border-slate-900 ring-1 ring-slate-900 scale-105'
@@ -589,9 +601,9 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = (props) => {
                   {orbitalGrid && isoStats && (
                     <div className="text-[11px] font-mono tabular-nums text-slate-400">
                       {orbitalGrid.nx}×{orbitalGrid.ny}×{orbitalGrid.nz}
-                      {orbitalGrid.threadsUsed ? ` · ${orbitalGrid.threadsUsed} пот.` : ''}
-                      {orbitalGrid.computeMs !== undefined ? ` · ${orbitalGrid.computeMs} мс` : ''}
-                      {` · ${Math.round(isoStats.triangles).toLocaleString('ru-RU')} треуг.`}
+                      {orbitalGrid.threadsUsed ? ` · ${orbitalGrid.threadsUsed}T` : ''}
+                      {orbitalGrid.computeMs !== undefined ? ` · ${orbitalGrid.computeMs} ms` : ''}
+                      {` · ${Math.round(isoStats.triangles).toLocaleString(locale)} △`}
                     </div>
                   )}
                 </div>
@@ -601,7 +613,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = (props) => {
                   <div className="pt-2 border-t border-slate-100">
                     <div className="flex items-center justify-between mb-2">
                       <span className="text-xs font-semibold text-slate-800">
-                        Таблица орбиталей ({dataset.orbitals.filter((o) => o.spin === activeSpin).length})
+                        {t('inspector.moList')} ({dataset.orbitals.filter((o) => o.spin === activeSpin).length})
                       </span>
                       <span className="text-[10.5px] font-mono text-slate-400">
                         1 a.u. = {HARTREE_TO_EV.toFixed(4)} eV
@@ -611,8 +623,8 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = (props) => {
                       <table className="w-full text-[11px] font-mono tabular-nums border-collapse">
                         <thead className="sticky top-0 bg-slate-50 border-b border-slate-200 text-slate-500">
                           <tr>
-                            <th className="py-1.5 px-2 text-left font-medium">МО</th>
-                            <th className="py-1.5 px-1.5 text-left font-medium">Роль</th>
+                            <th className="py-1.5 px-2 text-left font-medium">#</th>
+                            <th className="py-1.5 px-1.5 text-left font-medium">MO</th>
                             <th className="py-1.5 px-1.5 text-right font-medium">Occ</th>
                             <th className="py-1.5 px-1.5 text-right font-medium">a.u.</th>
                             <th className="py-1.5 px-2 text-right font-medium">eV</th>
@@ -682,37 +694,37 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = (props) => {
               <div className="space-y-5">
                 {/* Summary Properties */}
                 <div className="space-y-2">
-                  <h3 className="text-xs font-semibold text-slate-800">Параметры расчёта</h3>
+                  <h3 className="text-xs font-semibold text-slate-800">{t('inspector.summary')}</h3>
                   <dl className="divide-y divide-slate-100 text-xs border-y border-slate-100">
                     <div className="py-1.5 flex justify-between gap-2">
-                      <dt className="text-slate-500">Файл</dt>
+                      <dt className="text-slate-500">{t('inspector.sourceFile')}</dt>
                       <dd className="font-mono text-slate-800 truncate max-w-[190px]" title={dataset.sourceFile}>
                         {dataset.sourceFile}
                       </dd>
                     </div>
                     {dataset.method && (
                       <div className="py-1.5 flex justify-between gap-2">
-                        <dt className="text-slate-500">Метод</dt>
+                        <dt className="text-slate-500">{t('common.method')}</dt>
                         <dd className="font-mono text-slate-800 text-right">{dataset.method}</dd>
                       </div>
                     )}
                     {dataset.basisName && (
                       <div className="py-1.5 flex justify-between gap-2">
-                        <dt className="text-slate-500">Базис</dt>
+                        <dt className="text-slate-500">{t('inspector.methodBasis')}</dt>
                         <dd className="font-mono text-slate-800">{dataset.basisName}</dd>
                       </div>
                     )}
                     {dataset.basisSet && (
                       <div className="py-1.5 flex justify-between gap-2">
-                        <dt className="text-slate-500">Функций GTO</dt>
+                        <dt className="text-slate-500">GTO</dt>
                         <dd className="font-mono tabular-nums text-slate-800">
-                          {dataset.basisSet.totalFunctions} ({dataset.basisSet.shells.length} обол.)
+                          {dataset.basisSet.totalFunctions} ({dataset.basisSet.shells.length})
                         </dd>
                       </div>
                     )}
                     {dataset.totalEnergyEh !== undefined && (
                       <div className="py-1.5 flex justify-between gap-2">
-                        <dt className="text-slate-500">Полная E (SCF)</dt>
+                        <dt className="text-slate-500">{t('inspector.totalEnergy')}</dt>
                         <dd className="font-mono tabular-nums text-slate-900 font-medium">
                           {dataset.totalEnergyEh.toFixed(6)} Eh
                         </dd>
@@ -720,7 +732,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = (props) => {
                     )}
                     {dataset.gibbsEnergyEh !== undefined && (
                       <div className="py-1.5 flex justify-between gap-2">
-                        <dt className="text-slate-500">Свободная G</dt>
+                        <dt className="text-slate-500">{t('inspector.gibbsEnergy')}</dt>
                         <dd className="font-mono tabular-nums text-slate-800">
                           {dataset.gibbsEnergyEh.toFixed(6)} Eh
                         </dd>
@@ -728,9 +740,9 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = (props) => {
                     )}
                     {dataset.isOptimized !== undefined && (
                       <div className="py-1.5 flex justify-between gap-2">
-                        <dt className="text-slate-500">Оптимизация</dt>
+                        <dt className="text-slate-500">{t('inspector.status')}</dt>
                         <dd className={dataset.isOptimized ? 'text-emerald-700 font-medium' : 'text-slate-600'}>
-                          {dataset.isOptimized ? 'Сошлась' : 'Не подтверждена'}
+                          {dataset.isOptimized ? t('inspector.statusConverged') : t('inspector.statusSinglePoint')}
                         </dd>
                       </div>
                     )}
@@ -746,24 +758,30 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = (props) => {
                   >
                     <AlertTriangle className="h-4 w-4 text-rose-600 shrink-0" />
                     <span>
-                      Мнимые частоты (&lt; −50 см⁻¹): <strong>{severeImagCount}</strong> — открыть →
+                      {t('freq.severeTitle', { count: severeImagCount })} →
                     </span>
                   </button>
                 )}
 
                 {/* Optimization Trajectory Playback, Energy Chart & Per-Step Export */}
                 <div className="space-y-2.5 pt-2 border-t border-slate-100">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="font-semibold text-slate-800">
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="font-semibold text-slate-800 truncate">
                       {dataset.optimizationSteps.length > 1
-                        ? 'Шаги оптимизации'
-                        : 'Экспорт структуры'}
+                        ? t('inspector.optTrajectory')
+                        : t('inspector.toolsExport')}
                     </span>
-                    {dataset.optimizationSteps.length > 1 && (
-                      <span className="font-mono tabular-nums text-slate-600">
-                        Шаг {optStepIndex + 1} / {dataset.optimizationSteps.length}
-                      </span>
-                    )}
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {dataset.optimizationSteps.length > 1 && (
+                        <span className="font-mono tabular-nums text-slate-600">
+                          {t('inspector.stepLabel', {
+                            cur: optStepIndex + 1,
+                            total: dataset.optimizationSteps.length,
+                          })}
+                        </span>
+                      )}
+                      <ExportLangChip />
+                    </div>
                   </div>
 
                   {dataset.optimizationSteps.length > 1 && (() => {
@@ -784,8 +802,8 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = (props) => {
                               onClick={() => onOptStepChange(0)}
                               disabled={optStepIndex === 0}
                               className="p-1.5 rounded text-slate-600 hover:bg-white hover:text-slate-900 disabled:opacity-35 cursor-pointer"
-                              title="Первый шаг"
-                              aria-label="Первый шаг"
+                              title="1"
+                              aria-label="First step"
                             >
                               <SkipBack className="h-3.5 w-3.5" />
                             </button>
@@ -794,8 +812,8 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = (props) => {
                               onClick={() => onOptStepChange(Math.max(0, optStepIndex - 1))}
                               disabled={optStepIndex === 0}
                               className="p-1.5 rounded text-slate-600 hover:bg-white hover:text-slate-900 disabled:opacity-35 cursor-pointer"
-                              title="Предыдущий шаг"
-                              aria-label="Предыдущий шаг"
+                              title="−1"
+                              aria-label="Previous step"
                             >
                               <ChevronLeft className="h-3.5 w-3.5" />
                             </button>
@@ -807,8 +825,8 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = (props) => {
                                   ? 'bg-[#1D4ED8] text-white'
                                   : 'bg-white text-slate-800 hover:text-[#1D4ED8]'
                               }`}
-                              title={optPlaying ? 'Пауза' : 'Воспроизвести оптимизацию'}
-                              aria-label={optPlaying ? 'Пауза' : 'Воспроизвести'}
+                              title={optPlaying ? t('inspector.pause') : t('inspector.play')}
+                              aria-label={optPlaying ? t('inspector.pause') : t('inspector.play')}
                             >
                               {optPlaying ? (
                                 <Pause className="h-3.5 w-3.5" />
@@ -821,8 +839,8 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = (props) => {
                               onClick={() => onOptStepChange(Math.min(lastIdx, optStepIndex + 1))}
                               disabled={optStepIndex === lastIdx}
                               className="p-1.5 rounded text-slate-600 hover:bg-white hover:text-slate-900 disabled:opacity-35 cursor-pointer"
-                              title="Следующий шаг"
-                              aria-label="Следующий шаг"
+                              title="+1"
+                              aria-label="Next step"
                             >
                               <ChevronRight className="h-3.5 w-3.5" />
                             </button>
@@ -831,8 +849,8 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = (props) => {
                               onClick={() => onOptStepChange(lastIdx)}
                               disabled={optStepIndex === lastIdx}
                               className="p-1.5 rounded text-slate-600 hover:bg-white hover:text-slate-900 disabled:opacity-35 cursor-pointer"
-                              title="Финальный (оптимизированный) шаг"
-                              aria-label="Финальный шаг"
+                              title={String(lastIdx + 1)}
+                              aria-label="Last step"
                             >
                               <SkipForward className="h-3.5 w-3.5" />
                             </button>
@@ -844,7 +862,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = (props) => {
                               onOptSpeedChange(optSpeed === 1 ? 2 : optSpeed === 2 ? 4 : 1)
                             }
                             className="px-2 py-1 rounded-md border border-slate-200 bg-white font-mono text-[11px] text-slate-600 hover:bg-slate-50 cursor-pointer"
-                            title="Скорость анимации шагов"
+                            title={t('inspector.speed')}
                           >
                             {optSpeed}×
                           </button>
@@ -888,7 +906,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = (props) => {
                       type="button"
                       onClick={onDownloadStepXyz}
                       className="inline-flex items-center justify-center gap-1 rounded-md border border-slate-200 bg-white py-1.5 px-2 text-[11px] font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
-                      title={`Сохранить шаг ${optStepIndex + 1} в формате .xyz`}
+                      title={t('inspector.exportStepXyz')}
                     >
                       <Download className="h-3 w-3 text-slate-500" />
                       .xyz
@@ -897,7 +915,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = (props) => {
                       type="button"
                       onClick={onDownloadStepMol}
                       className="inline-flex items-center justify-center gap-1 rounded-md border border-slate-200 bg-white py-1.5 px-2 text-[11px] font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
-                      title={`Сохранить шаг ${optStepIndex + 1} в формате MDL .mol (V2000)`}
+                      title={t('inspector.exportStepMol')}
                     >
                       <Download className="h-3 w-3 text-[#1D4ED8]" />
                       .mol
@@ -906,11 +924,11 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = (props) => {
                       type="button"
                       onClick={onDownloadMultiXyz}
                       disabled={dataset.optimizationSteps.length < 2}
-                      className="inline-flex items-center justify-center gap-1 rounded-md border border-slate-200 bg-white py-1.5 px-2 text-[11px] font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
-                      title="Сохранить все шаги оптимизации в один мульти-XYZ файл"
+                      className="inline-flex items-center justify-center gap-1 rounded-md border border-slate-200 bg-white py-1.5 px-2 text-[11px] font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40 truncate cursor-pointer"
+                      title={t('inspector.exportAllXyz')}
                     >
-                      <Download className="h-3 w-3 text-slate-500" />
-                      Все .xyz
+                      <Download className="h-3 w-3 text-slate-500 shrink-0" />
+                      <span className="truncate">{t('common.all')} .xyz</span>
                     </button>
                   </div>
                 </div>
@@ -918,7 +936,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = (props) => {
                 {/* Dipole Moment Section */}
                 <div className="space-y-3 pt-2 border-t border-slate-100">
                   <div className="flex items-center justify-between">
-                    <h3 className="text-xs font-semibold text-slate-800">Дипольный момент</h3>
+                    <h3 className="text-xs font-semibold text-slate-800">{t('inspector.dipoleTitle')}</h3>
                     {dataset.dipole && (
                       <button
                         type="button"
@@ -928,12 +946,12 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = (props) => {
                         {showDipole ? (
                           <>
                             <Eye className="h-3.5 w-3.5 text-[#D97706]" />
-                            Показан
+                            {t('common.show')}
                           </>
                         ) : (
                           <>
                             <EyeOff className="h-3.5 w-3.5 text-slate-400" />
-                            Скрыт
+                            {t('common.hide')}
                           </>
                         )}
                       </button>
@@ -944,14 +962,14 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = (props) => {
                     <>
                       <div className="rounded-md border border-slate-200 bg-[#F8FAFC] px-3 py-2.5 flex items-baseline justify-between">
                         <div>
-                          <div className="text-[11px] text-slate-500">Модуль |μ|</div>
+                          <div className="text-[11px] text-slate-500">{t('inspector.dipoleMagnitude')}</div>
                           <div className="text-[11px] font-mono tabular-nums text-slate-500">
-                            {dataset.dipole.magnitudeAu.toFixed(5)} a.u.
+                            {dataset.dipole.magnitudeAu.toFixed(5)} {t('unit.au')}
                           </div>
                         </div>
                         <div className="font-mono tabular-nums text-xl font-semibold text-[#B45309]">
                           {dataset.dipole.magnitudeDebye.toFixed(4)}
-                          <span className="text-xs font-normal text-slate-400 ml-1">D</span>
+                          <span className="text-xs font-normal text-slate-400 ml-1">{t('unit.debye')}</span>
                         </div>
                       </div>
 
@@ -959,8 +977,8 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = (props) => {
                         <table className="w-full text-[11px] font-mono tabular-nums">
                           <thead className="bg-slate-50 border-b border-slate-200 text-slate-500">
                             <tr>
-                              <th className="py-1 px-2.5 text-left font-medium">Ось</th>
-                              <th className="py-1 px-2.5 text-right font-medium">a.u.</th>
+                              <th className="py-1 px-2.5 text-left font-medium">XYZ</th>
+                              <th className="py-1 px-2.5 text-right font-medium">{t('unit.au')}</th>
                               <th className="py-1 px-2.5 text-right font-medium">Debye</th>
                             </tr>
                           </thead>
@@ -978,29 +996,29 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = (props) => {
 
                       {/* Convention toggle */}
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs text-slate-600">Направление</span>
-                        <div className="inline-flex p-0.5 bg-slate-100 rounded-md border border-slate-200">
+                        <span className="text-xs text-slate-600 truncate">{t('inspector.dipoleConvention')}</span>
+                        <div className="inline-flex p-0.5 bg-slate-100 rounded-md border border-slate-200 shrink-0">
                           <button
                             type="button"
                             onClick={() => onDipoleConventionChange('chemistry')}
-                            className={`px-2 py-0.5 text-[11px] font-medium rounded cursor-pointer ${
+                            className={`px-2 py-0.5 text-[10.5px] font-medium rounded cursor-pointer whitespace-nowrap ${
                               dipoleConvention === 'chemistry'
                                 ? 'bg-white text-slate-900 shadow-xs'
                                 : 'text-slate-500 hover:text-slate-800'
                             }`}
                           >
-                            Хим. (+ → −)
+                            + → −
                           </button>
                           <button
                             type="button"
                             onClick={() => onDipoleConventionChange('physics')}
-                            className={`px-2 py-0.5 text-[11px] font-medium rounded cursor-pointer ${
+                            className={`px-2 py-0.5 text-[10.5px] font-medium rounded cursor-pointer whitespace-nowrap ${
                               dipoleConvention === 'physics'
                                 ? 'bg-white text-slate-900 shadow-xs'
                                 : 'text-slate-500 hover:text-slate-800'
                             }`}
                           >
-                            Физ. (− → +)
+                            − → +
                           </button>
                         </div>
                       </div>
@@ -1008,7 +1026,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = (props) => {
                       {/* Scale slider */}
                       <div className="space-y-1">
                         <div className="flex items-center justify-between text-xs">
-                          <span className="text-slate-600">Масштаб стрелки</span>
+                          <span className="text-slate-600">{t('inspector.dipoleScale')}</span>
                           <span className="font-mono tabular-nums text-slate-900">
                             {dipoleScale.toFixed(1)}×
                           </span>
@@ -1026,7 +1044,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = (props) => {
                     </>
                   ) : (
                     <p className="text-xs text-slate-500">
-                      Данные о дипольном моменте отсутствуют в этом файле. Загрузите ORCA <code>.out</code>.
+                      {t('inspector.dipoleNone')}
                     </p>
                   )}
                 </div>
@@ -1070,9 +1088,9 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = (props) => {
               <div className="space-y-5">
                 {/* 3D Labels Zoom-Invariant Sizing */}
                 <div className="space-y-2.5 pb-3 border-b border-slate-100">
-                  <h3 className="text-xs font-semibold text-slate-800">Подписи в 3D</h3>
+                  <h3 className="text-xs font-semibold text-slate-800">{t('inspector.toolsLabels')}</h3>
                   <label className="flex items-center justify-between gap-2 text-xs text-slate-700 cursor-pointer">
-                    <span>Независимый от масштаба размер</span>
+                    <span>{t('inspector.labelFixed')}</span>
                     <input
                       type="checkbox"
                       checked={labelFixedSize}
@@ -1082,7 +1100,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = (props) => {
                   </label>
                   <div className="space-y-1">
                     <div className="flex justify-between text-[11px]">
-                      <span className="text-slate-500">Размер шрифта подписей</span>
+                      <span className="text-slate-500">{t('inspector.labelScale')}</span>
                       <span className="font-mono tabular-nums text-slate-800">
                         {labelScale.toFixed(1)}×
                       </span>
@@ -1101,30 +1119,32 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = (props) => {
 
                 {/* Interactive Geometry Measurement */}
                 <div className="space-y-2.5">
-                  <div className="flex items-center justify-between">
-                    <h3 className="text-xs font-semibold text-slate-800">Замер геометрии</h3>
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-xs font-semibold text-slate-800 truncate">
+                      {t('inspector.toolsMeasure')}
+                    </h3>
                     <button
                       type="button"
                       onClick={onToggleMeasureMode}
-                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium border transition-colors cursor-pointer ${
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium border transition-colors shrink-0 cursor-pointer ${
                         measureMode
                           ? 'border-[#1D4ED8] bg-[#EFF6FF] text-[#1D4ED8]'
                           : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
                       }`}
                     >
                       <Ruler className="h-3.5 w-3.5" />
-                      {measureMode ? 'Активен' : 'Включить'}
+                      {measureMode ? t('inspector.measureToggleOn') : t('inspector.measureToggleOff')}
                     </button>
                   </div>
                   <p className="text-xs text-slate-500 leading-relaxed">
-                    Выберите 2 атома в 3D для длины связи (Å) или 3 атома для валентного угла (°).
+                    {t('inspector.measureHint')}
                   </p>
 
                   {selectedAtoms.length > 0 && (
                     <div className="rounded-md border border-slate-200 bg-[#F8FAFC] p-2.5 space-y-1.5 text-xs font-mono tabular-nums">
                       <div className="flex items-center justify-between text-slate-600">
                         <span>
-                          Выбрано:{' '}
+                          {t('inspector.measureSelected')}:{' '}
                           {selectedAtoms
                             .map((idx) => `${currentAtoms[idx]?.symbol ?? '?'}${idx + 1}`)
                             .join(' – ')}
@@ -1134,7 +1154,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = (props) => {
                           onClick={onClearSelection}
                           className="text-[11px] font-sans text-slate-500 hover:text-slate-900 underline cursor-pointer"
                         >
-                          Сброс
+                          {t('common.reset')}
                         </button>
                       </div>
                       {distance12 !== null && (
@@ -1158,7 +1178,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = (props) => {
 
                 {/* Quick Session Actions */}
                 <div className="space-y-2 pt-2 border-t border-slate-100">
-                  <h3 className="text-xs font-semibold text-slate-800">Действия</h3>
+                  <h3 className="text-xs font-semibold text-slate-800">{t('inspector.toolsWorkspace')}</h3>
                   <div className="grid grid-cols-1 gap-1.5">
                     <button
                       type="button"
@@ -1166,7 +1186,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = (props) => {
                       className="inline-flex items-center gap-2 rounded-md border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer text-left"
                     >
                       <Save className="h-3.5 w-3.5 text-[#1D4ED8]" />
-                      Сохранить текущий вид по умолчанию
+                      {t('inspector.saveDefaults')}
                     </button>
                     <button
                       type="button"
@@ -1174,7 +1194,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = (props) => {
                       className="inline-flex items-center gap-2 rounded-md border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer text-left"
                     >
                       <Wrench className="h-3.5 w-3.5 text-slate-500" />
-                      Конвертер .gbw → JSON / Molden / Cube
+                      {t('inspector.gbwHelp')} (.gbw → JSON / Molden / Cube)
                     </button>
                     <button
                       type="button"
@@ -1182,43 +1202,44 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = (props) => {
                       className="inline-flex items-center gap-2 rounded-md border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-rose-700 hover:bg-rose-50 cursor-pointer text-left"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
-                      Очистить холст
+                      {t('inspector.clearCanvas')}
                     </button>
                   </div>
                 </div>
 
-                {/* Cartesian Coordinates Table */}
+                {/* Cartesian Coordinates Table & Structure Export */}
                 <div className="space-y-2 pt-2 border-t border-slate-100">
                   <div className="flex items-center justify-between gap-2">
-                    <h3 className="text-xs font-semibold text-slate-800">
-                      Координаты (шаг {optStepIndex + 1}, Å)
+                    <h3 className="text-xs font-semibold text-slate-800 truncate">
+                      {t('inspector.toolsExport')} ({t('common.step')} {optStepIndex + 1}, Å)
                     </h3>
-                    <div className="flex items-center gap-2 text-[11px] font-medium">
-                      <button
-                        type="button"
-                        onClick={onDownloadStepMol}
-                        className="text-slate-600 hover:text-slate-900 hover:underline cursor-pointer"
-                        title="Скачать текущий шаг в .mol"
-                      >
-                        .mol
-                      </button>
-                      <button
-                        type="button"
-                        onClick={onDownloadStepXyz}
-                        className="text-slate-600 hover:text-slate-900 hover:underline cursor-pointer"
-                        title="Скачать текущий шаг в .xyz"
-                      >
-                        .xyz
-                      </button>
-                      <button
-                        type="button"
-                        onClick={onCopyXyz}
-                        className="inline-flex items-center gap-1 text-[#1D4ED8] hover:underline cursor-pointer"
-                      >
-                        <Copy className="h-3 w-3" />
-                        Копир.
-                      </button>
-                    </div>
+                    <ExportLangChip />
+                  </div>
+                  <div className="flex items-center justify-end gap-3 text-[11px] font-medium">
+                    <button
+                      type="button"
+                      onClick={onDownloadStepMol}
+                      className="text-slate-600 hover:text-slate-900 hover:underline cursor-pointer"
+                      title={t('inspector.exportStepMol')}
+                    >
+                      .mol
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onDownloadStepXyz}
+                      className="text-slate-600 hover:text-slate-900 hover:underline cursor-pointer"
+                      title={t('inspector.exportStepXyz')}
+                    >
+                      .xyz
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onCopyXyz}
+                      className="inline-flex items-center gap-1 text-[#1D4ED8] hover:underline cursor-pointer"
+                    >
+                      <Copy className="h-3 w-3" />
+                      {t('inspector.copyXyz')}
+                    </button>
                   </div>
                   <div className="max-h-52 overflow-y-auto rounded-md border border-slate-200">
                     <table className="w-full text-[10.5px] font-mono tabular-nums">

@@ -24,6 +24,8 @@ import {
   computeAutoUvVisRange,
   computeUvVisSpectrum,
 } from './UvVisSpectrumModal';
+import { useI18n } from '../i18n';
+import { ExportLangChip } from './LanguageSwitcher';
 
 interface UvVisTabProps {
   dataset: MoleculeDataset;
@@ -56,6 +58,7 @@ export const UvVisTab: React.FC<UvVisTabProps> = ({
   onOpenSpectrumModal,
   onNotify,
 }) => {
+  const { t, exportLocale } = useI18n();
   const [hideDark, setHideDark] = useState(false);
   const [spinFilter, setSpinFilter] = useState<'all' | 'singlet' | 'triplet'>('all');
   const [busyXlsx, setBusyXlsx] = useState(false);
@@ -143,12 +146,10 @@ export const UvVisTab: React.FC<UvVisTabProps> = ({
     return (
       <div className="py-8 text-center space-y-2">
         <p className="text-xs font-semibold text-slate-700">
-          Переходы TD-DFT не найдены
+          {t('uv.emptyTitle')}
         </p>
         <p className="text-xs text-slate-500 leading-relaxed">
-          Загрузите файл ORCA <code>.out</code> с расчётом <code>%tddft</code> (TD-DFT / TDA / CIS),
-          содержащий таблицу{' '}
-          <code>ABSORPTION SPECTRUM VIA TRANSITION ELECTRIC DIPOLE MOMENTS</code>.
+          {t('uv.emptyDesc')}
         </p>
       </div>
     );
@@ -156,21 +157,21 @@ export const UvVisTab: React.FC<UvVisTabProps> = ({
 
   const handleCopyExcel = async () => {
     try {
-      const tsv = formatTransitionsTsv(visibleTransitions, decimalSeparator);
+      const tsv = formatTransitionsTsv(visibleTransitions, decimalSeparator, exportLocale);
       await navigator.clipboard.writeText(tsv);
       onNotify(
-        `Скопировано ${visibleTransitions.length} переходов для Excel (разделитель «${decimalSeparator}»).`,
+        t('toast.uvCopied', { count: visibleTransitions.length, sep: decimalSeparator }),
         'success'
       );
     } catch {
-      onNotify('Не удалось скопировать таблицу в буфер обмена.', 'error');
+      onNotify(t('toast.tableCopyFailed'), 'error');
     }
   };
 
   const handleDownloadCsv = () => {
-    const blob = formatTransitionsCsvBlob(visibleTransitions, decimalSeparator);
+    const blob = formatTransitionsCsvBlob(visibleTransitions, decimalSeparator, exportLocale);
     triggerDownload(blob, `${sanitizeFileName(dataset.name)}_uvvis.csv`);
-    onNotify('Таблица переходов сохранена в .csv.', 'success');
+    onNotify(t('toast.uvCsvSaved'), 'success');
   };
 
   const handleDownloadXlsx = async () => {
@@ -179,12 +180,13 @@ export const UvVisTab: React.FC<UvVisTabProps> = ({
       const blob = await generateTransitionsXlsxBlob(
         visibleTransitions,
         dataset.name,
-        dataset.tdDftMethod ?? dataset.method
+        dataset.tdDftMethod ?? dataset.method,
+        exportLocale
       );
       triggerDownload(blob, `${sanitizeFileName(dataset.name)}_uvvis.xlsx`);
-      onNotify('Таблица переходов сохранена в Excel (.xlsx).', 'success');
+      onNotify(t('toast.uvXlsxSaved'), 'success');
     } catch {
-      onNotify('Ошибка генерации .xlsx файла.', 'error');
+      onNotify(t('toast.xlsxError'), 'error');
     } finally {
       setBusyXlsx(false);
     }
@@ -200,21 +202,21 @@ export const UvVisTab: React.FC<UvVisTabProps> = ({
               λ_max ({summary.brightest.label})
             </div>
             <div className="font-mono tabular-nums text-sm font-semibold text-slate-900 mt-0.5">
-              {summary.brightest.wavelengthNm.toFixed(1)} нм
+              {summary.brightest.wavelengthNm.toFixed(1)} {t('unit.nm')}
             </div>
             <div className="font-mono tabular-nums text-[10px] text-slate-500">
-              {summary.brightest.energyEv.toFixed(2)} эВ · f = {summary.brightest.fOsc.toFixed(4)}
+              {summary.brightest.energyEv.toFixed(2)} {t('unit.ev')} · f = {summary.brightest.fOsc.toFixed(4)}
             </div>
           </div>
           <div className="rounded-md border border-slate-200 bg-[#F8FAFC] px-2.5 py-2">
-            <div className="text-[10px] uppercase tracking-wider text-slate-500">
-              Нижний ({summary.s1.label})
+            <div className="text-[10px] uppercase tracking-wider text-slate-500 truncate">
+              {t('uv.lowest', { label: summary.s1.label })}
             </div>
             <div className="font-mono tabular-nums text-sm font-semibold text-slate-900 mt-0.5">
-              {summary.s1.wavelengthNm.toFixed(1)} нм
+              {summary.s1.wavelengthNm.toFixed(1)} {t('unit.nm')}
             </div>
             <div className="font-mono tabular-nums text-[10px] text-slate-500">
-              {summary.s1.energyEv.toFixed(2)} эВ · f = {summary.s1.fOsc.toFixed(4)}
+              {summary.s1.energyEv.toFixed(2)} {t('unit.ev')} · f = {summary.s1.fOsc.toFixed(4)}
             </div>
           </div>
         </div>
@@ -224,16 +226,16 @@ export const UvVisTab: React.FC<UvVisTabProps> = ({
       {preview && (
         <div className="rounded-md border border-slate-200 bg-[#F8FAFC] p-2.5 space-y-2">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-semibold text-slate-800">
-              UV-Vis спектр (Гаусс)
+            <span className="text-xs font-semibold text-slate-800 truncate">
+              {t('uv.previewTitle')}
             </span>
             <button
               type="button"
               onClick={onOpenSpectrumModal}
-              className="inline-flex items-center gap-1 rounded-md bg-[#1D4ED8] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[#1E40AF] cursor-pointer"
+              className="inline-flex items-center gap-1 rounded-md bg-[#1D4ED8] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[#1E40AF] cursor-pointer whitespace-nowrap shrink-0"
             >
               <LineChart className="h-3 w-3" />
-              Открыть график
+              {t('uv.openChart')}
             </button>
           </div>
           <svg
@@ -241,7 +243,7 @@ export const UvVisTab: React.FC<UvVisTabProps> = ({
             className="w-full h-auto block rounded border border-slate-200 bg-white cursor-pointer"
             onClick={onOpenSpectrumModal}
             role="img"
-            aria-label="Превью UV-Vis спектра"
+            aria-label={t('uv.previewAria')}
           >
             {preview.sticks.map((s) => (
               <line
@@ -260,7 +262,7 @@ export const UvVisTab: React.FC<UvVisTabProps> = ({
               {preview.minX}
             </text>
             <text x="294" y="72" textAnchor="end" className="fill-slate-400 text-[8px] font-mono">
-              {preview.maxX} {xAxis === 'nm' ? 'нм' : 'эВ'}
+              {preview.maxX} {xAxis === 'nm' ? t('unit.nm') : t('unit.ev')}
             </text>
           </svg>
           <div className="flex items-center gap-1.5 text-[11px]">
@@ -274,7 +276,7 @@ export const UvVisTab: React.FC<UvVisTabProps> = ({
                     : 'text-slate-600'
                 }`}
               >
-                эВ
+                {t('unit.ev')}
               </button>
               <button
                 type="button"
@@ -285,7 +287,7 @@ export const UvVisTab: React.FC<UvVisTabProps> = ({
                     : 'text-slate-600'
                 }`}
               >
-                нм
+                {t('unit.nm')}
               </button>
             </div>
             {broadeningUnit === 'ev' ? (
@@ -299,8 +301,8 @@ export const UvVisTab: React.FC<UvVisTabProps> = ({
                   onChange={(e) => onFwhmEvChange(Number.parseFloat(e.target.value))}
                   className="flex-1 accent-[#1D4ED8]"
                 />
-                <span className="font-mono tabular-nums text-slate-700 w-14 text-right">
-                  {fwhmEv.toFixed(2)} эВ
+                <span className="font-mono tabular-nums text-slate-700 w-14 text-right whitespace-nowrap">
+                  {fwhmEv.toFixed(2)} {t('unit.ev')}
                 </span>
               </>
             ) : (
@@ -314,8 +316,8 @@ export const UvVisTab: React.FC<UvVisTabProps> = ({
                   onChange={(e) => onFwhmNmChange(Number.parseInt(e.target.value, 10))}
                   className="flex-1 accent-[#1D4ED8]"
                 />
-                <span className="font-mono tabular-nums text-slate-700 w-14 text-right">
-                  {fwhmNm.toFixed(0)} нм
+                <span className="font-mono tabular-nums text-slate-700 w-14 text-right whitespace-nowrap">
+                  {fwhmNm.toFixed(0)} {t('unit.nm')}
                 </span>
               </>
             )}
@@ -323,34 +325,37 @@ export const UvVisTab: React.FC<UvVisTabProps> = ({
         </div>
       )}
 
-      {/* Table export toolbar with shared decimal separator (. / ,) */}
+      {/* Table export toolbar with shared decimal separator (. / ,) & publication EN chip */}
       <div className="space-y-2 pt-1 border-t border-slate-100">
-        <div className="flex items-center justify-between text-xs">
-          <span className="font-semibold text-slate-800">Экспорт переходов</span>
-          <div className="inline-flex items-center gap-1.5">
-            <span className="text-[11px] text-slate-500">Дроби:</span>
+        <div className="flex flex-wrap items-center justify-between gap-1.5 text-xs">
+          <div className="flex items-center gap-1.5">
+            <span className="font-semibold text-slate-800">{t('uv.exportTitle')}</span>
+            <ExportLangChip />
+          </div>
+          <div className="inline-flex items-center gap-1">
+            <span className="text-[11px] text-slate-500">{t('freq.decimals')}</span>
             <div className="inline-flex p-0.5 bg-slate-100 rounded border border-slate-200 font-mono text-[11px]">
               <button
                 type="button"
                 onClick={() => onDecimalSeparatorChange(',')}
-                className={`px-2 py-0.5 rounded cursor-pointer ${
+                className={`px-1.5 py-0.5 rounded cursor-pointer ${
                   decimalSeparator === ','
                     ? 'bg-white text-slate-900 font-semibold shadow-xs'
                     : 'text-slate-500 hover:text-slate-800'
                 }`}
-                title="Запятая (русский Excel, разделитель CSV: ;)"
+                title={t('freq.commaTitle')}
               >
                 1,23
               </button>
               <button
                 type="button"
                 onClick={() => onDecimalSeparatorChange('.')}
-                className={`px-2 py-0.5 rounded cursor-pointer ${
+                className={`px-1.5 py-0.5 rounded cursor-pointer ${
                   decimalSeparator === '.'
                     ? 'bg-white text-slate-900 font-semibold shadow-xs'
                     : 'text-slate-500 hover:text-slate-800'
                 }`}
-                title="Точка (международный формат, разделитель CSV: ,)"
+                title={t('freq.dotTitle')}
               >
                 1.23
               </button>
@@ -363,7 +368,7 @@ export const UvVisTab: React.FC<UvVisTabProps> = ({
             type="button"
             onClick={handleCopyExcel}
             className="inline-flex items-center justify-center gap-1 rounded-md border border-slate-200 bg-white py-1.5 px-2 text-[11px] font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
-            title="Скопировать в буфер обмена (TSV) для вставки в Excel"
+            title={t('freq.copyExcelTitle')}
           >
             <ClipboardCopy className="h-3.5 w-3.5 text-slate-500" />
             Excel
@@ -372,7 +377,7 @@ export const UvVisTab: React.FC<UvVisTabProps> = ({
             type="button"
             onClick={handleDownloadCsv}
             className="inline-flex items-center justify-center gap-1 rounded-md border border-slate-200 bg-white py-1.5 px-2 text-[11px] font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
-            title="Сохранить в CSV (UTF-8 BOM)"
+            title={t('freq.csvTitle')}
           >
             <FileText className="h-3.5 w-3.5 text-slate-500" />
             CSV
@@ -382,7 +387,7 @@ export const UvVisTab: React.FC<UvVisTabProps> = ({
             disabled={busyXlsx}
             onClick={handleDownloadXlsx}
             className="inline-flex items-center justify-center gap-1 rounded-md border border-slate-200 bg-white py-1.5 px-2 text-[11px] font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 cursor-pointer"
-            title="Сохранить в книгу Microsoft Excel (.xlsx)"
+            title={t('freq.xlsxTitle')}
           >
             <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-700" />
             XLSX
@@ -394,7 +399,7 @@ export const UvVisTab: React.FC<UvVisTabProps> = ({
       <div className="space-y-1.5">
         <div className="flex flex-wrap items-center justify-between gap-1.5 text-xs">
           <span className="font-semibold text-slate-800">
-            Переходы ({visibleTransitions.length})
+            {t('uv.tableTitle', { count: visibleTransitions.length })}
           </span>
           <div className="flex items-center gap-2">
             {hasTriplets && (
@@ -405,9 +410,9 @@ export const UvVisTab: React.FC<UvVisTabProps> = ({
                 }
                 className="rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] text-slate-700"
               >
-                <option value="all">Все спины</option>
-                <option value="singlet">Синглеты</option>
-                <option value="triplet">Триплеты</option>
+                <option value="all">{t('uv.spinAll')}</option>
+                <option value="singlet">{t('uv.spinSinglet')}</option>
+                <option value="triplet">{t('uv.spinTriplet')}</option>
               </select>
             )}
             <label className="inline-flex items-center gap-1 text-[11px] text-slate-500 cursor-pointer">
@@ -426,11 +431,11 @@ export const UvVisTab: React.FC<UvVisTabProps> = ({
           <table className="w-full text-[11px] font-mono tabular-nums border-collapse">
             <thead className="sticky top-0 bg-slate-50 border-b border-slate-200 text-slate-500">
               <tr>
-                <th className="py-1.5 px-1.5 text-left font-medium">Перех.</th>
-                <th className="py-1.5 px-1 text-right font-medium">λ, нм</th>
-                <th className="py-1.5 px-1 text-right font-medium">E, эВ</th>
-                <th className="py-1.5 px-1 text-right font-medium">f_osc</th>
-                <th className="py-1.5 px-1.5 text-left font-medium">МО</th>
+                <th className="py-1.5 px-1.5 text-left font-medium">{t('uv.colTrans')}</th>
+                <th className="py-1.5 px-1 text-right font-medium">{t('uv.colLambda')}</th>
+                <th className="py-1.5 px-1 text-right font-medium">{t('uv.colEnergy')}</th>
+                <th className="py-1.5 px-1 text-right font-medium">{t('uv.colFosc')}</th>
+                <th className="py-1.5 px-1.5 text-left font-medium">{t('uv.colMo')}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -470,8 +475,10 @@ export const UvVisTab: React.FC<UvVisTabProps> = ({
           </table>
         </div>
         <div className="text-[10px] text-slate-400 font-mono">
-          {dataset.tdDftMethod ?? 'TD-DFT'} · диполь:{' '}
-          {dataset.tdDftDipoleType === 'velocity' ? 'velocity' : 'electric'} · наведите на строку для всех МО
+          {t('uv.footnote', {
+            method: dataset.tdDftMethod ?? 'TD-DFT',
+            dipole: dataset.tdDftDipoleType === 'velocity' ? 'velocity' : 'electric',
+          })}
         </div>
       </div>
     </div>

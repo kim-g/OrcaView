@@ -4,9 +4,11 @@ import {
   Bond,
   DecimalSeparator,
   ElectronicTransition,
+  Locale,
   OptimizationStep,
   VibrationalMode,
 } from '../types/quantum';
+import { localizeModeStatus, localizeSpinLabel, translate } from '../i18n';
 
 export function sanitizeFileName(raw: string): string {
   return raw.replace(/[^a-zA-Z0-9а-яА-Я._-]+/g, '_').replace(/^_+|_+$/g, '') || 'molecule';
@@ -21,6 +23,11 @@ export function triggerDownload(blob: Blob, fileName: string): void {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+function toAsciiSafe(raw: string): string {
+  const cleaned = raw.replace(/[^\x20-\x7E]+/g, ' ').replace(/\s+/g, ' ').trim();
+  return cleaned || 'molecule';
+}
+
 /**
  * Formats a single optimization step as standard XYZ text.
  */
@@ -28,10 +35,13 @@ export function formatXyzStep(
   atoms: Atom[],
   title: string,
   stepNumber?: number,
-  energyEh?: number | null
+  energyEh?: number | null,
+  locale: Locale = 'en'
 ): string {
-  const commentParts = [title];
-  if (stepNumber !== undefined) commentParts.push(`Step ${stepNumber}`);
+  const displayTitle = locale === 'en' ? toAsciiSafe(title) : title;
+  const stepWord = translate(locale, 'exp.structStep');
+  const commentParts = [displayTitle];
+  if (stepNumber !== undefined) commentParts.push(`${stepWord} ${stepNumber}`);
   if (energyEh !== null && energyEh !== undefined) {
     commentParts.push(`E = ${energyEh.toFixed(8)} Eh`);
   }
@@ -51,9 +61,13 @@ export function formatXyzStep(
 /**
  * Formats all optimization steps as a single multi-frame XYZ trajectory.
  */
-export function formatMultiXyz(steps: OptimizationStep[], title: string): string {
+export function formatMultiXyz(
+  steps: OptimizationStep[],
+  title: string,
+  locale: Locale = 'en'
+): string {
   return steps
-    .map((s) => formatXyzStep(s.atoms, title, s.step, s.energyEh))
+    .map((s) => formatXyzStep(s.atoms, title, s.step, s.energyEh, locale))
     .join('');
 }
 
@@ -67,15 +81,18 @@ export function formatMolV2000(
   title: string,
   stepNumber?: number,
   energyEh?: number | null,
-  charge = 0
+  charge = 0,
+  locale: Locale = 'en'
 ): string {
-  const safeTitle = title.replace(/[\r\n]+/g, ' ').slice(0, 76);
+  const normalizedTitle = locale === 'en' ? toAsciiSafe(title) : title;
+  const safeTitle = normalizedTitle.replace(/[\r\n]+/g, ' ').slice(0, 76);
+  const stepWord = translate(locale, 'exp.structStep');
   const now = new Date();
   const pad2 = (n: number) => String(n).padStart(2, '0');
   const stamp = `${pad2(now.getMonth() + 1)}${pad2(now.getDate())}${String(now.getFullYear()).slice(-2)}${pad2(now.getHours())}${pad2(now.getMinutes())}`;
   const programLine = `  OrcaView${stamp}3D`;
   const comment = [
-    stepNumber !== undefined ? `Step ${stepNumber}` : null,
+    stepNumber !== undefined ? `${stepWord} ${stepNumber}` : null,
     energyEh !== null && energyEh !== undefined ? `E=${energyEh.toFixed(8)} Eh` : null,
   ]
     .filter(Boolean)
@@ -110,7 +127,6 @@ export function formatMolV2000(
 
   const footer: string[] = [];
   if (charge !== 0 && nAtoms > 0) {
-    // Note: overall molecular charge header comment (per-atom formal charges unknown from .out)
     footer.push(`M  END`);
   } else {
     footer.push(`M  END`);
@@ -126,27 +142,21 @@ function fmtNum(value: number, decimals: number, sep: DecimalSeparator): string 
   return sep === ',' ? s.replace('.', ',') : s;
 }
 
-function modeStatusLabel(m: VibrationalMode): string {
-  if (m.freqCm1 < -50) return 'Мнимая (< -50)';
-  if (m.isImaginary) return 'Мнимая (шум)';
-  if (m.isZeroMode) return 'T/R (нулевая)';
-  return 'Нормальная';
-}
-
 /**
  * Formats vibrational frequencies as TSV (Tab-Separated Values) for direct paste into Excel.
  */
 export function formatFrequenciesTsv(
   modes: VibrationalMode[],
-  decimalSep: DecimalSeparator
+  decimalSep: DecimalSeparator,
+  locale: Locale = 'en'
 ): string {
   const header = [
-    'Мода',
-    'Частота (см^-1)',
-    'Int (км/моль)',
-    'eps (л/(моль*см))',
-    'T^2 (a.u.)',
-    'Статус',
+    translate(locale, 'exp.freqColMode'),
+    translate(locale, 'exp.freqColFreqAscii'),
+    translate(locale, 'exp.freqColInt'),
+    translate(locale, 'exp.freqColEpsAscii'),
+    translate(locale, 'exp.freqColT2Ascii'),
+    translate(locale, 'exp.freqColStatus'),
   ].join('\t');
 
   const rows = modes.map((m) =>
@@ -156,29 +166,32 @@ export function formatFrequenciesTsv(
       fmtNum(m.intensityKmMol, 2, decimalSep),
       fmtNum(m.eps, 4, decimalSep),
       fmtNum(m.tSquared, 6, decimalSep),
-      modeStatusLabel(m),
+      localizeModeStatus(m, locale),
     ].join('\t')
   );
   return [header, ...rows].join('\r\n');
 }
 
 /**
- * Formats vibrational frequencies as CSV with UTF-8 BOM so Windows Excel reads Cyrillic cleanly.
+ * Formats vibrational frequencies as CSV with UTF-8 BOM so Windows Excel reads Unicode cleanly.
  * Uses `;` delimiter when decimal separator is `,`, and `,` when decimal separator is `.`.
  */
 export function formatFrequenciesCsvBlob(
   modes: VibrationalMode[],
-  decimalSep: DecimalSeparator
+  decimalSep: DecimalSeparator,
+  locale: Locale = 'en'
 ): Blob {
   const delim = decimalSep === ',' ? ';' : ',';
   const header = [
-    'Мода',
-    'Частота (cm^-1)',
-    'Int (km/mol)',
-    'eps (L/(mol*cm))',
-    'T^2 (a.u.)',
-    'Статус',
-  ].join(delim);
+    translate(locale, 'exp.freqColMode'),
+    translate(locale, 'exp.freqColFreqAscii'),
+    translate(locale, 'exp.freqColInt'),
+    translate(locale, 'exp.freqColEpsAscii'),
+    translate(locale, 'exp.freqColT2Ascii'),
+    translate(locale, 'exp.freqColStatus'),
+  ]
+    .map((h) => escapeCsvField(h, delim))
+    .join(delim);
 
   const rows = modes.map((m) =>
     [
@@ -187,8 +200,10 @@ export function formatFrequenciesCsvBlob(
       fmtNum(m.intensityKmMol, 2, decimalSep),
       fmtNum(m.eps, 4, decimalSep),
       fmtNum(m.tSquared, 6, decimalSep),
-      modeStatusLabel(m),
-    ].join(delim)
+      localizeModeStatus(m, locale),
+    ]
+      .map((cell) => escapeCsvField(cell, delim))
+      .join(delim)
   );
   // Prepend UTF-8 BOM (\uFEFF)
   const content = '\uFEFF' + [header, ...rows].join('\r\n') + '\r\n';
@@ -312,39 +327,48 @@ async function buildSimpleXlsxBlob(options: {
 }
 
 /**
- * Generates a standards-compliant binary OOXML Excel workbook (.xlsx) using JSZip.
+ * Generates a standards-compliant binary OOXML Excel workbook (.xlsx).
  */
 export async function generateFrequenciesXlsxBlob(
   modes: VibrationalMode[],
   moleculeName: string,
-  methodLabel?: string
+  methodLabel?: string,
+  locale: Locale = 'en'
 ): Promise<Blob> {
   const severeImag = modes.filter((m) => m.freqCm1 < -50);
   const minorImag = modes.filter((m) => m.isImaginary && m.freqCm1 >= -50);
 
   const rows: XlsxCellInput[][] = [
-    [{ kind: 'text', value: `OrcaView — Колебательные частоты: ${moleculeName}`, style: 1 }],
+    [{ kind: 'text', value: translate(locale, 'exp.freqTitle', { name: moleculeName }), style: 1 }],
   ];
   if (methodLabel) {
-    rows.push([{ kind: 'text', value: `Метод: ${methodLabel}`, style: 0 }]);
+    rows.push([{ kind: 'text', value: translate(locale, 'exp.freqMethod', { method: methodLabel }), style: 0 }]);
   }
   rows.push([
     {
       kind: 'text',
       value:
         severeImag.length > 0
-          ? `ВНИМАНИЕ: обнаружено мнимых частот (< -50 см⁻¹): ${severeImag.length} (${severeImag.map((m) => m.freqCm1.toFixed(1)).join(', ')} см⁻¹)`
+          ? translate(locale, 'exp.freqSevere', {
+              count: severeImag.length,
+              list: severeImag.map((m) => m.freqCm1.toFixed(1)).join(', '),
+            })
           : minorImag.length > 0
-          ? `Значимых мнимых частот (< -50 см⁻¹) нет; мелких отрицательных: ${minorImag.length}`
-          : 'Мнимых частот не обнаружено (минимум ППЭ)',
+          ? translate(locale, 'exp.freqMinor', { count: minorImag.length })
+          : translate(locale, 'exp.freqOk'),
       style: severeImag.length > 0 ? 3 : 0,
     },
   ]);
   rows.push([]); // blank separator row
   rows.push(
-    ['Мода', 'Частота (см⁻¹)', 'Int (км/моль)', 'ε (л/(моль·см))', 'T² (a.u.)', 'Статус'].map(
-      (h) => ({ kind: 'text' as const, value: h, style: 2 })
-    )
+    [
+      translate(locale, 'exp.freqColMode'),
+      translate(locale, 'exp.freqColFreq'),
+      translate(locale, 'exp.freqColInt'),
+      translate(locale, 'exp.freqColEps'),
+      translate(locale, 'exp.freqColT2'),
+      translate(locale, 'exp.freqColStatus'),
+    ].map((h) => ({ kind: 'text' as const, value: h, style: 2 }))
   );
 
   for (const m of modes) {
@@ -355,13 +379,13 @@ export async function generateFrequenciesXlsxBlob(
       { kind: 'num', value: m.intensityKmMol, decimals: 2, style: st },
       { kind: 'num', value: m.eps, decimals: 4, style: st },
       { kind: 'num', value: m.tSquared, decimals: 6, style: st },
-      { kind: 'text', value: modeStatusLabel(m), style: st },
+      { kind: 'text', value: localizeModeStatus(m, locale), style: st },
     ]);
   }
 
   return buildSimpleXlsxBlob({
-    sheetName: 'Frequencies',
-    colWidths: [9, 17, 16, 18, 14, 18],
+    sheetName: translate(locale, 'exp.freqSheet'),
+    colWidths: [9, 18, 16, 18, 14, 20],
     rows,
     highlightFontHex: '#991B1B',
     highlightFillHex: '#FEF2F2',
@@ -399,22 +423,23 @@ export function formatContributionsSummary(
  */
 export function formatTransitionsTsv(
   transitions: ElectronicTransition[],
-  decimalSep: DecimalSeparator
+  decimalSep: DecimalSeparator,
+  locale: Locale = 'en'
 ): string {
   const header = [
     '#',
-    'Переход',
-    'ORCA метка',
-    'Спин',
-    'E (эВ)',
-    'ν̃ (см^-1)',
-    'λ (нм)',
+    translate(locale, 'exp.uvColTrans'),
+    translate(locale, 'exp.uvColRaw'),
+    translate(locale, 'exp.uvColSpin'),
+    translate(locale, 'exp.uvColE'),
+    translate(locale, 'exp.uvColNuAscii'),
+    translate(locale, 'exp.uvColLambda'),
     'f_osc',
-    'D^2 (a.u.^2)',
+    translate(locale, 'exp.uvColD2Ascii'),
     'DX',
     'DY',
     'DZ',
-    'Главные орбитальные вклады',
+    translate(locale, 'exp.uvColContrib'),
   ].join('\t');
 
   const rows = transitions.map((t) => {
@@ -423,7 +448,7 @@ export function formatTransitionsTsv(
       String(t.index),
       t.label,
       t.rawTransition,
-      t.spinLabel,
+      localizeSpinLabel(t.multiplicity, locale),
       fmtNum(t.energyEv, 4, decimalSep),
       fmtNum(t.energyCm1, 1, decimalSep),
       fmtNum(t.wavelengthNm, 2, decimalSep),
@@ -444,23 +469,24 @@ export function formatTransitionsTsv(
  */
 export function formatTransitionsCsvBlob(
   transitions: ElectronicTransition[],
-  decimalSep: DecimalSeparator
+  decimalSep: DecimalSeparator,
+  locale: Locale = 'en'
 ): Blob {
   const delim = decimalSep === ',' ? ';' : ',';
   const header = [
     '#',
-    'Переход',
-    'ORCA метка',
-    'Спин',
-    'E (eV)',
-    'v (cm^-1)',
-    'lambda (nm)',
+    translate(locale, 'exp.uvColTrans'),
+    translate(locale, 'exp.uvColRaw'),
+    translate(locale, 'exp.uvColSpin'),
+    translate(locale, 'exp.uvColE'),
+    translate(locale, 'exp.uvColNuAscii'),
+    translate(locale, 'exp.uvColLambdaAscii'),
     'f_osc',
-    'D^2 (a.u.^2)',
+    translate(locale, 'exp.uvColD2Ascii'),
     'DX',
     'DY',
     'DZ',
-    'Главные орбитальные вклады',
+    translate(locale, 'exp.uvColContrib'),
   ]
     .map((h) => escapeCsvField(h, delim))
     .join(delim);
@@ -471,7 +497,7 @@ export function formatTransitionsCsvBlob(
       String(t.index),
       t.label,
       t.rawTransition,
-      t.spinLabel,
+      localizeSpinLabel(t.multiplicity, locale),
       fmtNum(t.energyEv, 4, decimalSep),
       fmtNum(t.energyCm1, 1, decimalSep),
       fmtNum(t.wavelengthNm, 2, decimalSep),
@@ -496,7 +522,8 @@ export function formatTransitionsCsvBlob(
 export async function generateTransitionsXlsxBlob(
   transitions: ElectronicTransition[],
   moleculeName: string,
-  methodLabel?: string
+  methodLabel?: string,
+  locale: Locale = 'en'
 ): Promise<Blob> {
   const brightest = transitions.reduce<ElectronicTransition | null>(
     (best, cur) => (!best || cur.fOsc > best.fOsc ? cur : best),
@@ -504,18 +531,24 @@ export async function generateTransitionsXlsxBlob(
   );
 
   const rows: XlsxCellInput[][] = [
-    [{ kind: 'text', value: `OrcaView — UV-Vis переходы (TD-DFT): ${moleculeName}`, style: 1 }],
+    [{ kind: 'text', value: translate(locale, 'exp.uvTitle', { name: moleculeName }), style: 1 }],
   ];
   if (methodLabel) {
-    rows.push([{ kind: 'text', value: `Метод: ${methodLabel}`, style: 0 }]);
+    rows.push([{ kind: 'text', value: translate(locale, 'exp.freqMethod', { method: methodLabel }), style: 0 }]);
   }
   rows.push([
     {
       kind: 'text',
       value:
         brightest && Number.isFinite(brightest.fOsc) && brightest.fOsc > 0
-          ? `Переходов: ${transitions.length} | Максимум поглощения: ${brightest.label} (${brightest.wavelengthNm.toFixed(1)} нм, ${brightest.energyEv.toFixed(2)} эВ, f = ${brightest.fOsc.toFixed(4)})`
-          : `Переходов: ${transitions.length}`,
+          ? translate(locale, 'exp.uvSummaryBright', {
+              count: transitions.length,
+              label: brightest.label,
+              nm: brightest.wavelengthNm.toFixed(1),
+              ev: brightest.energyEv.toFixed(2),
+              f: brightest.fOsc.toFixed(4),
+            })
+          : translate(locale, 'exp.uvSummaryCount', { count: transitions.length }),
       style: 0,
     },
   ]);
@@ -523,18 +556,18 @@ export async function generateTransitionsXlsxBlob(
   rows.push(
     [
       '#',
-      'Переход',
-      'ORCA метка',
-      'Спин',
-      'E (эВ)',
-      'ν (см⁻¹)',
-      'λ (нм)',
+      translate(locale, 'exp.uvColTrans'),
+      translate(locale, 'exp.uvColRaw'),
+      translate(locale, 'exp.uvColSpin'),
+      translate(locale, 'exp.uvColE'),
+      translate(locale, 'exp.uvColNu'),
+      translate(locale, 'exp.uvColLambda'),
       'f_osc',
-      'D² (a.u.²)',
+      translate(locale, 'exp.uvColD2'),
       'DX',
       'DY',
       'DZ',
-      'Главные орбитальные вклады',
+      translate(locale, 'exp.uvColContrib'),
     ].map((h) => ({ kind: 'text' as const, value: h, style: 2 }))
   );
 
@@ -546,7 +579,7 @@ export async function generateTransitionsXlsxBlob(
       { kind: 'num', value: t.index, decimals: 0, style: st },
       { kind: 'text', value: t.label, style: st },
       { kind: 'text', value: t.rawTransition, style: st },
-      { kind: 'text', value: t.spinLabel, style: st },
+      { kind: 'text', value: localizeSpinLabel(t.multiplicity, locale), style: st },
       { kind: 'num', value: t.energyEv, decimals: 4, style: st },
       { kind: 'num', value: t.energyCm1, decimals: 1, style: st },
       { kind: 'num', value: t.wavelengthNm, decimals: 2, style: st },
@@ -560,8 +593,8 @@ export async function generateTransitionsXlsxBlob(
   }
 
   return buildSimpleXlsxBlob({
-    sheetName: 'UV-Vis Transitions',
-    colWidths: [6, 11, 18, 11, 11, 12, 11, 12, 12, 10, 10, 10, 44],
+    sheetName: translate(locale, 'exp.uvSheet'),
+    colWidths: [6, 12, 18, 12, 11, 12, 11, 12, 12, 10, 10, 10, 44],
     rows,
     highlightFontHex: '#1E3A8A',
     highlightFillHex: '#EFF6FF',

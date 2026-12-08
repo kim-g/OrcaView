@@ -16,6 +16,8 @@ import {
   triggerDownload,
 } from '../utils/exporters';
 import { computeGaussianSpectrum } from './IrSpectrumModal';
+import { useI18n } from '../i18n';
+import { ExportLangChip } from './LanguageSwitcher';
 
 interface FrequenciesTabProps {
   dataset: MoleculeDataset;
@@ -36,6 +38,7 @@ export const FrequenciesTab: React.FC<FrequenciesTabProps> = ({
   onOpenSpectrumModal,
   onNotify,
 }) => {
+  const { t, exportLocale } = useI18n();
   const [hideZeroModes, setHideZeroModes] = useState(true);
   const [busyXlsx, setBusyXlsx] = useState(false);
 
@@ -82,11 +85,10 @@ export const FrequenciesTab: React.FC<FrequenciesTabProps> = ({
     return (
       <div className="py-8 text-center space-y-2">
         <p className="text-xs font-semibold text-slate-700">
-          Частоты колебаний не найдены
+          {t('freq.emptyTitle')}
         </p>
         <p className="text-xs text-slate-500 leading-relaxed">
-          Загрузите файл ORCA <code>.out</code> с расчётом гессиана (<code>!Freq</code> или{' '}
-          <code>!NumFreq</code>), содержащий секцию <code>VIBRATIONAL FREQUENCIES</code>.
+          {t('freq.emptyDesc')}
         </p>
       </div>
     );
@@ -94,21 +96,21 @@ export const FrequenciesTab: React.FC<FrequenciesTabProps> = ({
 
   const handleCopyExcel = async () => {
     try {
-      const tsv = formatFrequenciesTsv(visibleModes, decimalSeparator);
+      const tsv = formatFrequenciesTsv(visibleModes, decimalSeparator, exportLocale);
       await navigator.clipboard.writeText(tsv);
       onNotify(
-        `Скопировано ${visibleModes.length} строк для Excel (разделитель «${decimalSeparator}»).`,
+        t('toast.freqCopied', { count: visibleModes.length, sep: decimalSeparator }),
         'success'
       );
     } catch {
-      onNotify('Не удалось скопировать таблицу в буфер обмена.', 'error');
+      onNotify(t('toast.tableCopyFailed'), 'error');
     }
   };
 
   const handleDownloadCsv = () => {
-    const blob = formatFrequenciesCsvBlob(visibleModes, decimalSeparator);
+    const blob = formatFrequenciesCsvBlob(visibleModes, decimalSeparator, exportLocale);
     triggerDownload(blob, `${sanitizeFileName(dataset.name)}_frequencies.csv`);
-    onNotify('Таблица частот сохранена в .csv.', 'success');
+    onNotify(t('toast.freqCsvSaved'), 'success');
   };
 
   const handleDownloadXlsx = async () => {
@@ -117,12 +119,13 @@ export const FrequenciesTab: React.FC<FrequenciesTabProps> = ({
       const blob = await generateFrequenciesXlsxBlob(
         visibleModes,
         dataset.name,
-        dataset.method
+        dataset.method,
+        exportLocale
       );
       triggerDownload(blob, `${sanitizeFileName(dataset.name)}_frequencies.xlsx`);
-      onNotify('Таблица частот сохранена в Excel (.xlsx).', 'success');
+      onNotify(t('toast.freqXlsxSaved'), 'success');
     } catch {
-      onNotify('Ошибка генерации .xlsx файла.', 'error');
+      onNotify(t('toast.xlsxError'), 'error');
     } finally {
       setBusyXlsx(false);
     }
@@ -136,14 +139,14 @@ export const FrequenciesTab: React.FC<FrequenciesTabProps> = ({
           <div className="flex items-start gap-2 font-semibold">
             <AlertTriangle className="h-4 w-4 text-rose-600 shrink-0 mt-0.5" />
             <span>
-              Внимание: отрицательные частоты (&lt; −50 см⁻¹): {severeImaginary.length} шт.
+              {t('freq.severeTitle', { count: severeImaginary.length })}
             </span>
           </div>
           <p className="ml-6 font-mono tabular-nums text-[11px] text-rose-800">
-            {severeImaginary.map((m) => `${m.freqCm1.toFixed(1)} см⁻¹ (#${m.mode})`).join(', ')}
+            {severeImaginary.map((m) => `${m.freqCm1.toFixed(1)} ${t('unit.cm1')} (#${m.mode})`).join(', ')}
           </p>
           <p className="ml-6 text-[11px] text-rose-700 leading-snug">
-            Структура не является истинным минимумом ППЭ (переходное состояние или седловая точка).
+            {t('freq.severeDesc')}
           </p>
         </div>
       ) : minorImaginary.length > 0 ? (
@@ -151,11 +154,11 @@ export const FrequenciesTab: React.FC<FrequenciesTabProps> = ({
           <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
           <div>
             <div className="font-medium">
-              Значимых мнимых частот (&lt; −50 см⁻¹) нет
+              {t('freq.minorTitle')}
             </div>
             <div className="text-[11px] text-amber-800 font-mono tabular-nums mt-0.5">
-              Мелкий шум ({minorImaginary.length}):{' '}
-              {minorImaginary.map((m) => `${m.freqCm1.toFixed(1)}`).join(', ')} см⁻¹
+              {t('freq.minorNoise', { count: minorImaginary.length })}{' '}
+              {minorImaginary.map((m) => `${m.freqCm1.toFixed(1)}`).join(', ')} {t('unit.cm1')}
             </div>
           </div>
         </div>
@@ -163,7 +166,7 @@ export const FrequenciesTab: React.FC<FrequenciesTabProps> = ({
         <div className="rounded-md border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-xs text-emerald-900 flex items-center gap-2">
           <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
           <span>
-            Мнимых частот нет · {dataset.freqMethod === 'numfreq' ? 'NumFreq' : 'Freq'}
+            {t('freq.noneImag')} · {dataset.freqMethod === 'numfreq' ? 'NumFreq' : 'Freq'}
           </span>
         </div>
       )}
@@ -172,14 +175,14 @@ export const FrequenciesTab: React.FC<FrequenciesTabProps> = ({
       {previewPath && (
         <div className="rounded-md border border-slate-200 bg-[#F8FAFC] p-2.5 space-y-2">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-semibold text-slate-800">ИК-спектр (Гаусс)</span>
+            <span className="text-xs font-semibold text-slate-800 truncate">{t('freq.previewTitle')}</span>
             <button
               type="button"
               onClick={onOpenSpectrumModal}
-              className="inline-flex items-center gap-1 rounded-md bg-[#1D4ED8] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[#1E40AF] cursor-pointer"
+              className="inline-flex items-center gap-1 rounded-md bg-[#1D4ED8] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[#1E40AF] cursor-pointer whitespace-nowrap shrink-0"
             >
               <LineChart className="h-3 w-3" />
-              Открыть график
+              {t('freq.openChart')}
             </button>
           </div>
           <svg
@@ -187,14 +190,14 @@ export const FrequenciesTab: React.FC<FrequenciesTabProps> = ({
             className="w-full h-auto block rounded border border-slate-200 bg-white cursor-pointer"
             onClick={onOpenSpectrumModal}
             role="img"
-            aria-label="Превью ИК-спектра"
+            aria-label={t('freq.previewAria')}
           >
             <path d={previewPath.d} fill="none" stroke="#1D4ED8" strokeWidth="1.4" />
             <text x="6" y="72" className="fill-slate-400 text-[8px] font-mono">
               {previewPath.maxX}
             </text>
             <text x="294" y="72" textAnchor="end" className="fill-slate-400 text-[8px] font-mono">
-              {previewPath.minX} cm⁻¹
+              {previewPath.minX} {t('unit.cm1')}
             </text>
           </svg>
           <div className="flex items-center gap-2 text-[11px]">
@@ -208,41 +211,44 @@ export const FrequenciesTab: React.FC<FrequenciesTabProps> = ({
               onChange={(e) => onIrFwhmChange(Number.parseInt(e.target.value, 10))}
               className="flex-1"
             />
-            <span className="font-mono tabular-nums text-slate-700 w-14 text-right">
-              {irFwhm} см⁻¹
+            <span className="font-mono tabular-nums text-slate-700 w-16 text-right whitespace-nowrap">
+              {irFwhm} {t('unit.cm1')}
             </span>
           </div>
         </div>
       )}
 
-      {/* Export toolbar with decimal separator switcher (. / ,) */}
+      {/* Export toolbar with decimal separator switcher (. / ,) & publication EN chip */}
       <div className="space-y-2 pt-1 border-t border-slate-100">
-        <div className="flex items-center justify-between text-xs">
-          <span className="font-semibold text-slate-800">Экспорт таблицы</span>
-          <div className="inline-flex items-center gap-1.5">
-            <span className="text-[11px] text-slate-500">Дроби:</span>
+        <div className="flex flex-wrap items-center justify-between gap-1.5 text-xs">
+          <div className="flex items-center gap-1.5">
+            <span className="font-semibold text-slate-800">{t('freq.exportTitle')}</span>
+            <ExportLangChip />
+          </div>
+          <div className="inline-flex items-center gap-1">
+            <span className="text-[11px] text-slate-500">{t('freq.decimals')}</span>
             <div className="inline-flex p-0.5 bg-slate-100 rounded border border-slate-200 font-mono text-[11px]">
               <button
                 type="button"
                 onClick={() => onDecimalSeparatorChange(',')}
-                className={`px-2 py-0.5 rounded cursor-pointer ${
+                className={`px-1.5 py-0.5 rounded cursor-pointer ${
                   decimalSeparator === ','
                     ? 'bg-white text-slate-900 font-semibold shadow-xs'
                     : 'text-slate-500 hover:text-slate-800'
                 }`}
-                title="Запятая (русский Excel, разделитель CSV: ;)"
+                title={t('freq.commaTitle')}
               >
                 1,23
               </button>
               <button
                 type="button"
                 onClick={() => onDecimalSeparatorChange('.')}
-                className={`px-2 py-0.5 rounded cursor-pointer ${
+                className={`px-1.5 py-0.5 rounded cursor-pointer ${
                   decimalSeparator === '.'
                     ? 'bg-white text-slate-900 font-semibold shadow-xs'
                     : 'text-slate-500 hover:text-slate-800'
                 }`}
-                title="Точка (международный формат, разделитель CSV: ,)"
+                title={t('freq.dotTitle')}
               >
                 1.23
               </button>
@@ -255,7 +261,7 @@ export const FrequenciesTab: React.FC<FrequenciesTabProps> = ({
             type="button"
             onClick={handleCopyExcel}
             className="inline-flex items-center justify-center gap-1 rounded-md border border-slate-200 bg-white py-1.5 px-2 text-[11px] font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
-            title="Скопировать в буфер обмена (TSV) для вставки в Excel"
+            title={t('freq.copyExcelTitle')}
           >
             <ClipboardCopy className="h-3.5 w-3.5 text-slate-500" />
             Excel
@@ -264,7 +270,7 @@ export const FrequenciesTab: React.FC<FrequenciesTabProps> = ({
             type="button"
             onClick={handleDownloadCsv}
             className="inline-flex items-center justify-center gap-1 rounded-md border border-slate-200 bg-white py-1.5 px-2 text-[11px] font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
-            title="Сохранить в CSV (UTF-8 BOM)"
+            title={t('freq.csvTitle')}
           >
             <FileText className="h-3.5 w-3.5 text-slate-500" />
             CSV
@@ -274,7 +280,7 @@ export const FrequenciesTab: React.FC<FrequenciesTabProps> = ({
             disabled={busyXlsx}
             onClick={handleDownloadXlsx}
             className="inline-flex items-center justify-center gap-1 rounded-md border border-slate-200 bg-white py-1.5 px-2 text-[11px] font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 cursor-pointer"
-            title="Сохранить в книгу Microsoft Excel (.xlsx)"
+            title={t('freq.xlsxTitle')}
           >
             <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-700" />
             XLSX
@@ -286,7 +292,7 @@ export const FrequenciesTab: React.FC<FrequenciesTabProps> = ({
       <div className="space-y-1.5">
         <div className="flex items-center justify-between text-xs">
           <span className="font-semibold text-slate-800">
-            Частоты ({visibleModes.length})
+            {t('freq.tableTitle', { count: visibleModes.length })}
           </span>
           {allModes.some((m) => m.isZeroMode) && (
             <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-500 cursor-pointer">
@@ -296,7 +302,7 @@ export const FrequenciesTab: React.FC<FrequenciesTabProps> = ({
                 onChange={(e) => setHideZeroModes(e.target.checked)}
                 className="accent-[#1D4ED8]"
               />
-              Скрыть T/R (0)
+              {t('freq.hideZero')}
             </label>
           )}
         </div>
@@ -306,8 +312,8 @@ export const FrequenciesTab: React.FC<FrequenciesTabProps> = ({
             <thead className="sticky top-0 bg-slate-50 border-b border-slate-200 text-slate-500">
               <tr>
                 <th className="py-1.5 px-2 text-left font-medium">#</th>
-                <th className="py-1.5 px-1.5 text-right font-medium">ν, см⁻¹</th>
-                <th className="py-1.5 px-1.5 text-right font-medium">Int</th>
+                <th className="py-1.5 px-1.5 text-right font-medium">{t('freq.colNu')}</th>
+                <th className="py-1.5 px-1.5 text-right font-medium">{t('freq.colInt')}</th>
                 <th className="py-1.5 px-2 text-right font-medium">ε</th>
               </tr>
             </thead>
@@ -345,7 +351,7 @@ export const FrequenciesTab: React.FC<FrequenciesTabProps> = ({
           </table>
         </div>
         <div className="text-[10px] text-slate-400 font-mono">
-          Int: км/моль · ε: л/(моль·см) · в XLSX/CSV также включён T²
+          {t('freq.footnote')}
         </div>
       </div>
     </div>

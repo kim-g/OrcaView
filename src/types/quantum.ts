@@ -211,6 +211,9 @@ export type DecimalSeparator = '.' | ',';
 export type UvVisBroadeningUnit = 'ev' | 'nm';
 export type UvVisXAxis = 'nm' | 'ev';
 export type UvVisYAxis = 'eps' | 'fosc' | 'norm';
+export type Locale = 'en' | 'ru' | 'de' | 'fr' | 'zh';
+export type LanguageSetting = 'auto' | Locale;
+export type ExportLanguage = 'ui' | 'en';
 
 export interface OrbitalPalette {
   id: string;
@@ -229,6 +232,9 @@ export const ORBITAL_PALETTES: OrbitalPalette[] = [
 
 export interface AppSettings {
   version: number;
+  // Language & publication export
+  language: LanguageSetting;
+  exportLanguage: ExportLanguage;
   // Startup
   startupMode: StartupMode;
   autoRenderHomo: boolean;

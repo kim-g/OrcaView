@@ -2,6 +2,8 @@ import React, { useMemo, useRef, useState } from 'react';
 import { ClipboardCopy, Download, FileCode2, X } from 'lucide-react';
 import { VibrationalMode } from '../types/quantum';
 import { sanitizeFileName, triggerDownload } from '../utils/exporters';
+import { CJK_SVG_FONT_FAMILY, useI18n } from '../i18n';
+import { ExportLangChip } from './LanguageSwitcher';
 
 interface IrSpectrumModalProps {
   open: boolean;
@@ -63,6 +65,7 @@ export const IrSpectrumModal: React.FC<IrSpectrumModalProps> = ({
   onClose,
   onNotify,
 }) => {
+  const { t, tExport } = useI18n();
   const [invertX, setInvertX] = useState(true); // Classic IR: 4000 -> 400 cm^-1
   const [peaksDown, setPeaksDown] = useState(true); // Classic transmittance-style downward peaks
   const [autoRange, setAutoRange] = useState(false);
@@ -244,16 +247,16 @@ export const IrSpectrumModal: React.FC<IrSpectrumModalProps> = ({
       new Blob([svgText], { type: 'image/svg+xml;charset=utf-8' }),
       `${sanitizeFileName(moleculeName)}_IR_fwhm${fwhm}.svg`
     );
-    onNotify('ИК-спектр сохранён в векторный SVG.', 'success');
+    onNotify(t('toast.chartSvgSaved'), 'success');
   };
 
   const handleSavePng = async () => {
     try {
       const blob = await renderSvgToPngBlob();
       triggerDownload(blob, `${sanitizeFileName(moleculeName)}_IR_fwhm${fwhm}_${exportScale}x.png`);
-      onNotify(`ИК-спектр PNG (${exportScale}×) сохранён.`, 'success');
+      onNotify(t('toast.chartPngSaved', { scale: exportScale }), 'success');
     } catch {
-      onNotify('Не удалось сохранить PNG графика.', 'error');
+      onNotify(t('toast.shotFailed'), 'error');
     }
   };
 
@@ -262,12 +265,12 @@ export const IrSpectrumModal: React.FC<IrSpectrumModalProps> = ({
       const blob = await renderSvgToPngBlob();
       if (navigator.clipboard && 'write' in navigator.clipboard && typeof ClipboardItem !== 'undefined') {
         await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
-        onNotify('График ИК-спектра скопирован в буфер обмена.', 'success');
+        onNotify(t('toast.chartPngCopied', { scale: exportScale }), 'success');
       } else {
         throw new Error('Clipboard unavailable');
       }
     } catch {
-      onNotify('Буфер обмена недоступен — сохраните график в PNG или SVG.', 'error');
+      onNotify(t('toast.chartClipboardFailed'), 'error');
     }
   };
 
@@ -282,29 +285,32 @@ export const IrSpectrumModal: React.FC<IrSpectrumModalProps> = ({
       >
         {/* Header */}
         <div className="flex items-center justify-between gap-4 px-6 py-3.5 border-b border-slate-200">
-          <div>
-            <h2 className="text-base font-semibold text-slate-900">
-              Колебательный ИК-спектр — {moleculeName}
+          <div className="min-w-0">
+            <h2 className="text-base font-semibold text-slate-900 truncate">
+              {t('irModal.title')} — {moleculeName}
             </h2>
-            <p className="text-xs text-slate-500 font-mono tabular-nums mt-0.5">
-              {formula} · {realModes.length} мод · гауссово уширение FWHM = {fwhm} см⁻¹ (σ = {sigma.toFixed(1)} см⁻¹)
+            <p className="text-xs text-slate-500 font-mono tabular-nums mt-0.5 truncate">
+              {formula} · {realModes.length} · FWHM = {fwhm} {t('unit.cm1')} (σ = {sigma.toFixed(1)} {t('unit.cm1')})
             </p>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="p-1.5 rounded-md text-slate-400 hover:bg-slate-100 hover:text-slate-700 cursor-pointer"
-            aria-label="Закрыть спектр"
-          >
-            <X className="h-4 w-4" />
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <ExportLangChip />
+            <button
+              type="button"
+              onClick={onClose}
+              className="p-1.5 rounded-md text-slate-400 hover:bg-slate-100 hover:text-slate-700 cursor-pointer"
+              aria-label={t('common.close')}
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
         </div>
 
         {/* Controls bar */}
         <div className="flex flex-wrap items-center justify-between gap-3 px-6 py-3 border-b border-slate-100 bg-[#F8FAFC] text-xs">
           {/* Gaussian FWHM slider */}
-          <div className="flex items-center gap-3 min-w-[260px]">
-            <span className="font-medium text-slate-700 whitespace-nowrap">Ширина (FWHM):</span>
+          <div className="flex items-center gap-3 min-w-[240px]">
+            <span className="font-medium text-slate-700 whitespace-nowrap">FWHM:</span>
             <input
               type="range"
               min={4}
@@ -314,8 +320,8 @@ export const IrSpectrumModal: React.FC<IrSpectrumModalProps> = ({
               onChange={(e) => onFwhmChange(Number.parseInt(e.target.value, 10))}
               className="w-36"
             />
-            <span className="font-mono tabular-nums font-semibold text-[#1D4ED8] w-16 text-right">
-              {fwhm} см⁻¹
+            <span className="font-mono tabular-nums font-semibold text-[#1D4ED8] w-16 text-right whitespace-nowrap">
+              {fwhm} {t('unit.cm1')}
             </span>
           </div>
 
@@ -324,63 +330,66 @@ export const IrSpectrumModal: React.FC<IrSpectrumModalProps> = ({
             <button
               type="button"
               onClick={() => setInvertX((v) => !v)}
-              className={`px-2.5 py-1 rounded-md border font-mono text-[11px] cursor-pointer ${
+              className={`px-2.5 py-1 rounded-md border font-mono text-[11px] cursor-pointer whitespace-nowrap ${
                 invertX
                   ? 'border-[#1D4ED8] bg-[#EFF6FF] text-[#1D4ED8]'
                   : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
               }`}
             >
-              {invertX ? 'Ось: 4000 → 400' : 'Ось: 400 → 4000'}
+              {invertX ? '4000 → 400' : '400 → 4000'}
             </button>
             <button
               type="button"
               onClick={() => setPeaksDown((v) => !v)}
-              className={`px-2.5 py-1 rounded-md border text-[11px] font-medium cursor-pointer ${
+              className={`px-2.5 py-1 rounded-md border text-[11px] font-medium cursor-pointer whitespace-nowrap ${
                 peaksDown
                   ? 'border-[#1D4ED8] bg-[#EFF6FF] text-[#1D4ED8]'
                   : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
               }`}
             >
-              {peaksDown ? 'Пики вниз (ИК)' : 'Пики вверх'}
+              {t('irModal.invertY')}
             </button>
             <button
               type="button"
               onClick={() => setAutoRange((v) => !v)}
-              className={`px-2.5 py-1 rounded-md border text-[11px] font-medium cursor-pointer ${
+              className={`px-2.5 py-1 rounded-md border text-[11px] font-medium cursor-pointer whitespace-nowrap ${
                 autoRange
                   ? 'border-[#1D4ED8] bg-[#EFF6FF] text-[#1D4ED8]'
                   : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
               }`}
             >
-              Автодиапазон
+              {t('uvModal.autoRange')}
             </button>
-            <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-700 ml-1 cursor-pointer">
+            <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-700 ml-1 cursor-pointer whitespace-nowrap">
               <input
                 type="checkbox"
                 checked={showSticks}
                 onChange={(e) => setShowSticks(e.target.checked)}
                 className="accent-[#1D4ED8]"
               />
-              Линии мод
+              {t('irModal.sticks')}
             </label>
-            <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-700 cursor-pointer">
+            <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-700 cursor-pointer whitespace-nowrap">
               <input
                 type="checkbox"
                 checked={showPeakLabels}
                 onChange={(e) => setShowPeakLabels(e.target.checked)}
                 className="accent-[#1D4ED8]"
               />
-              Подписи
+              {t('irModal.peaks')}
             </label>
             {modes.some((m) => m.isImaginary) && (
-              <label className="inline-flex items-center gap-1.5 text-[11px] text-rose-700 cursor-pointer">
+              <label
+                className="inline-flex items-center gap-1.5 text-[11px] text-rose-700 cursor-pointer whitespace-nowrap"
+                title={t('irModal.imagWarning')}
+              >
                 <input
                   type="checkbox"
                   checked={includeImaginary}
                   onChange={(e) => setIncludeImaginary(e.target.checked)}
                   className="accent-rose-600"
                 />
-                Мнимые
+                ν &lt; 0
               </label>
             )}
           </div>
@@ -402,12 +411,12 @@ export const IrSpectrumModal: React.FC<IrSpectrumModalProps> = ({
             <text
               x={padL}
               y={26}
-              fontFamily="Plus Jakarta Sans, Segoe UI, sans-serif"
+              fontFamily={CJK_SVG_FONT_FAMILY}
               fontSize="13"
               fontWeight="600"
               fill="#0F172A"
             >
-              IR Spectrum — {moleculeName} ({formula})
+              {tExport('irModal.title')} — {moleculeName} ({formula})
             </text>
             <text
               x={W - padR}
@@ -417,7 +426,7 @@ export const IrSpectrumModal: React.FC<IrSpectrumModalProps> = ({
               fontSize="10.5"
               fill="#64748B"
             >
-              Gaussian FWHM = {fwhm} cm⁻¹
+              FWHM = {fwhm} {tExport('unit.cm1')}
             </text>
 
             {/* Gridlines */}
@@ -492,7 +501,7 @@ export const IrSpectrumModal: React.FC<IrSpectrumModalProps> = ({
                   fontSize="9.5"
                   fill="#DC2626"
                 >
-                  ν &lt; 0 (мним.)
+                  ν &lt; 0
                 </text>
               </g>
             )}
@@ -566,24 +575,24 @@ export const IrSpectrumModal: React.FC<IrSpectrumModalProps> = ({
               x={padL + plotW / 2}
               y={H - 14}
               textAnchor="middle"
-              fontFamily="Plus Jakarta Sans, Segoe UI, sans-serif"
+              fontFamily={CJK_SVG_FONT_FAMILY}
               fontSize="12"
               fontWeight="500"
               fill="#0F172A"
             >
-              Волновое число, ν (см⁻¹)
+              {tExport('irModal.xAxis')}
             </text>
             <text
               x={19}
               y={padT + plotH / 2}
               textAnchor="middle"
               transform={`rotate(-90 19 ${padT + plotH / 2})`}
-              fontFamily="Plus Jakarta Sans, Segoe UI, sans-serif"
+              fontFamily={CJK_SVG_FONT_FAMILY}
               fontSize="12"
               fontWeight="500"
               fill="#0F172A"
             >
-              {hasIntensities ? 'ИК-интенсивность (км/моль)' : 'Относительная интенсивность'}
+              {hasIntensities ? tExport('irModal.yAxisInt') : tExport('irModal.yAxisTrans')}
             </text>
 
             {/* Interactive crosshair probe (excluded from export) */}
@@ -615,7 +624,7 @@ export const IrSpectrumModal: React.FC<IrSpectrumModalProps> = ({
                   fontSize="10"
                   fill="#FFFFFF"
                 >
-                  ν = {hoverPos.freq.toFixed(1)} cm⁻¹
+                  ν = {hoverPos.freq.toFixed(1)} {t('unit.cm1')}
                 </text>
                 <text
                   x={(hoverPos.x > W - 180 ? hoverPos.x - 146 : hoverPos.x + 10) + 8}
@@ -624,7 +633,7 @@ export const IrSpectrumModal: React.FC<IrSpectrumModalProps> = ({
                   fontSize="9.5"
                   fill="#CBD5E1"
                 >
-                  I = {hoverPos.val.toFixed(2)} {hasIntensities ? 'km/mol' : ''}
+                  I = {hoverPos.val.toFixed(2)} {hasIntensities ? t('unit.kmmol') : ''}
                 </text>
               </g>
             )}
@@ -634,7 +643,7 @@ export const IrSpectrumModal: React.FC<IrSpectrumModalProps> = ({
         {/* Export Footer */}
         <div className="flex flex-wrap items-center justify-between gap-3 px-6 py-3.5 border-t border-slate-200 bg-[#F8FAFC] text-xs">
           <div className="flex items-center gap-2 text-slate-600">
-            <span>Масштаб PNG:</span>
+            <span>PNG:</span>
             {([2, 3] as const).map((sc) => (
               <button
                 key={sc}
@@ -657,7 +666,7 @@ export const IrSpectrumModal: React.FC<IrSpectrumModalProps> = ({
               className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 py-1.5 font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
             >
               <ClipboardCopy className="h-3.5 w-3.5 text-slate-500" />
-              В буфер (PNG)
+              {t('irModal.copyPng')}
             </button>
             <button
               type="button"
@@ -665,7 +674,7 @@ export const IrSpectrumModal: React.FC<IrSpectrumModalProps> = ({
               className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 py-1.5 font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
             >
               <FileCode2 className="h-3.5 w-3.5 text-slate-500" />
-              Скачать SVG
+              {t('irModal.saveSvg')}
             </button>
             <button
               type="button"
@@ -673,7 +682,7 @@ export const IrSpectrumModal: React.FC<IrSpectrumModalProps> = ({
               className="inline-flex items-center gap-1.5 rounded-md bg-[#1D4ED8] px-3.5 py-1.5 font-medium text-white hover:bg-[#1E40AF] cursor-pointer"
             >
               <Download className="h-3.5 w-3.5" />
-              Скачать PNG {exportScale}×
+              {t('irModal.savePng')} {exportScale}×
             </button>
           </div>
         </div>

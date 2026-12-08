@@ -54,6 +54,16 @@ import { CSharpExportModal } from './components/CSharpExportModal';
 import { IrSpectrumModal } from './components/IrSpectrumModal';
 import { UvVisSpectrumModal } from './components/UvVisSpectrumModal';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
+import { LanguageSwitcher } from './components/LanguageSwitcher';
+import {
+  I18nProvider,
+  localizeDemoName,
+  localizeDemoSubtitle,
+  resolveExportLocale,
+  resolveLocale,
+  translate,
+} from './i18n';
+import type { ExportLanguage, LanguageSetting } from './types/quantum';
 
 interface ToastState {
   id: number;
@@ -64,6 +74,38 @@ interface ToastState {
 export default function App() {
   // Persisted default settings
   const [savedSettings, setSavedSettings] = useState<AppSettings>(() => loadSettings());
+
+  // Active live language & publication export language (persisted immediately on switch)
+  const [languageSetting, setLanguageSetting] = useState<LanguageSetting>(savedSettings.language);
+  const [exportLanguage, setExportLanguage] = useState<ExportLanguage>(savedSettings.exportLanguage);
+  const activeLocale = useMemo(() => resolveLocale(languageSetting), [languageSetting]);
+  const activeExportLocale = useMemo(
+    () => resolveExportLocale(activeLocale, exportLanguage),
+    [activeLocale, exportLanguage]
+  );
+  const t = useCallback(
+    (key: Parameters<typeof translate>[1], params?: Record<string, string | number>) =>
+      translate(activeLocale, key, params),
+    [activeLocale]
+  );
+
+  const handleChangeLanguage = useCallback((nextLang: LanguageSetting) => {
+    setLanguageSetting(nextLang);
+    setSavedSettings((prev) => {
+      const updated = { ...prev, language: nextLang };
+      saveSettings(updated);
+      return updated;
+    });
+  }, []);
+
+  const handleChangeExportLanguage = useCallback((nextMode: ExportLanguage) => {
+    setExportLanguage(nextMode);
+    setSavedSettings((prev) => {
+      const updated = { ...prev, exportLanguage: nextMode };
+      saveSettings(updated);
+      return updated;
+    });
+  }, []);
 
   // Active live visualization states (initialized from persisted defaults)
   const [moleculeStyle, setMoleculeStyle] = useState<MoleculeStyle>(savedSettings.moleculeStyle);
@@ -330,7 +372,7 @@ export default function App() {
       })
       .catch(() => {
         if (!cancelled) {
-          pushToast('Ошибка при вычислении 3D-сетки орбитали.', 'error');
+          pushToast(t('toast.orbitalError'), 'error');
         }
       })
       .finally(() => {
@@ -344,6 +386,8 @@ export default function App() {
 
   // Apply defaults from settings object to active live scene
   const applySettingsToLive = useCallback((s: AppSettings) => {
+    setLanguageSetting(s.language);
+    setExportLanguage(s.exportLanguage);
     setMoleculeStyle(s.moleculeStyle);
     setShowAtomLabels(s.showAtomLabels);
     setLabelFixedSize(s.labelFixedSize);
@@ -376,6 +420,8 @@ export default function App() {
   const currentLiveSettings = useMemo<AppSettings>(
     () => ({
       version: 1,
+      language: languageSetting,
+      exportLanguage,
       startupMode: savedSettings.startupMode,
       autoRenderHomo: savedSettings.autoRenderHomo,
       moleculeStyle,
@@ -407,6 +453,8 @@ export default function App() {
       screenshotScale,
     }),
     [
+      languageSetting,
+      exportLanguage,
       savedSettings.startupMode,
       savedSettings.autoRenderHomo,
       moleculeStyle,
@@ -442,14 +490,17 @@ export default function App() {
   const handleSaveSettings = (next: AppSettings, applyImmediately: boolean) => {
     saveSettings(next);
     setSavedSettings(next);
+    setLanguageSetting(next.language);
+    setExportLanguage(next.exportLanguage);
     if (applyImmediately) applySettingsToLive(next);
-    pushToast('Настройки по умолчанию сохранены.', 'success');
+    const nextLoc = resolveLocale(next.language);
+    pushToast(translate(nextLoc, 'toast.settingsSaved'), 'success');
   };
 
   const handleSaveCurrentAsDefaults = () => {
     saveSettings(currentLiveSettings);
     setSavedSettings(currentLiveSettings);
-    pushToast('Текущие параметры сцены сохранены как стандартные.', 'success');
+    pushToast(t('toast.defaultsSaved'), 'success');
   };
 
   // File loading & parsing (.out, .gbw, .json, .molden, .cube, .xyz)
@@ -488,30 +539,34 @@ export default function App() {
           const severeImag = (finalDs.frequencies ?? []).filter((m) => m.freqCm1 < -50);
           if (severeImag.length > 0) {
             pushToast(
-              `Внимание: ${severeImag.length} отр. частот < −50 см⁻¹ (${severeImag
-                .map((m) => m.freqCm1.toFixed(0))
-                .join(', ')} см⁻¹).`,
+              t('toast.severeImag', {
+                count: severeImag.length,
+                list: severeImag.map((m) => m.freqCm1.toFixed(0)).join(', '),
+              }),
               'error'
             );
           } else if (merged) {
-            pushToast(`Данные из ${file.name} объединены с текущей молекулой.`, 'success');
+            pushToast(t('toast.merged', { file: file.name }), 'success');
           } else {
-            pushToast(`Открыт файл ${file.name} (${finalDs.atoms.length} ат.).`, 'success');
+            pushToast(
+              t('toast.opened', { file: file.name, atoms: finalDs.atoms.length }),
+              'success'
+            );
           }
         } catch (err) {
-          const msg = err instanceof Error ? err.message : 'Не удалось прочитать файл.';
+          const msg = err instanceof Error ? err.message : t('toast.readFailed');
           pushToast(`${file.name}: ${msg}`, 'error');
         }
       }
     },
-    [dataset, pushToast]
+    [dataset, pushToast, t]
   );
 
   const handleLoadDemo = (demoId: string) => {
     const demo = getDemoDataset(demoId);
     setDataset(demo);
     setDemoMenuOpen(false);
-    pushToast(`Загружен пример: ${demo.name}`, 'info');
+    pushToast(t('toast.demoLoaded', { name: localizeDemoName(demoId, activeLocale) }), 'info');
   };
 
   const handleClearCanvas = () => {
@@ -520,17 +575,14 @@ export default function App() {
     setSelectedOrbitalKey(null);
     setIsoStats(null);
     setSelectedAtoms([]);
-    pushToast('Холст очищен.', 'info');
+    pushToast(t('toast.canvasCleared'), 'info');
   };
 
   const handleSelectOrbital = (mo: MolecularOrbital) => {
     setSelectedOrbitalKey(`${mo.spin}-${mo.index}`);
     setShowOrbital(true);
     if (!mo.cubeGrid && (!dataset?.basisSet || !mo.coefficients)) {
-      pushToast(
-        'В этом файле нет коэффициентов МО для 3D-рендера. Откройте .json (orca_2json), .molden или .cube.',
-        'info'
-      );
+      pushToast(t('toast.noMoCoeffs'), 'info');
     }
   };
 
@@ -557,15 +609,12 @@ export default function App() {
       });
       if (navigator.clipboard && 'write' in navigator.clipboard && typeof ClipboardItem !== 'undefined') {
         await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
-        pushToast(`Скриншот (${screenshotScale}×) скопирован в буфер обмена.`, 'success');
+        pushToast(t('toast.shotCopied', { scale: screenshotScale }), 'success');
       } else {
-        throw new Error('Clipboard API недоступен в этом контексте.');
+        throw new Error('Clipboard API unavailable');
       }
     } catch {
-      pushToast(
-        'Буфер обмена заблокирован браузером — используйте кнопку PNG для сохранения в файл.',
-        'error'
-      );
+      pushToast(t('toast.shotClipboardBlocked'), 'error');
     } finally {
       setIsExporting(false);
     }
@@ -582,34 +631,47 @@ export default function App() {
       });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
-      const safeName = (dataset?.name || 'orcaview').replace(/[^a-zA-Z0-9а-яА-Я_-]+/g, '_');
+      const exportName =
+        dataset?.sourceFormat === 'demo'
+          ? localizeDemoName(dataset.id, activeExportLocale)
+          : dataset?.name || 'orcaview';
+      const safeName = sanitizeFileName(exportName);
       const orbPart = selectedOrbital && showOrbital ? `_MO${selectedOrbital.index}` : '';
       a.href = url;
       a.download = `${safeName}${orbPart}_${screenshotScale}x.png`;
       a.click();
       URL.revokeObjectURL(url);
-      pushToast(`PNG (${screenshotScale}×) сохранён в загрузки.`, 'success');
+      pushToast(t('toast.shotSaved', { scale: screenshotScale }), 'success');
     } catch {
-      pushToast('Не удалось сохранить скриншот.', 'error');
+      pushToast(t('toast.shotFailed'), 'error');
     } finally {
       setIsExporting(false);
     }
   };
+
+  const exportMoleculeTitle = useMemo(() => {
+    if (!dataset) return 'molecule';
+    if (dataset.sourceFormat === 'demo') {
+      return localizeDemoName(dataset.id, activeExportLocale);
+    }
+    return dataset.name;
+  }, [dataset, activeExportLocale]);
 
   const handleCopyXyz = async () => {
     if (activeAtoms.length === 0) return;
     const step = dataset?.optimizationSteps[optStepIndex];
     const text = formatXyzStep(
       activeAtoms,
-      dataset?.name ?? 'molecule',
+      exportMoleculeTitle,
       step?.step ?? optStepIndex + 1,
-      step?.energyEh ?? dataset?.totalEnergyEh ?? null
+      step?.energyEh ?? dataset?.totalEnergyEh ?? null,
+      activeExportLocale
     );
     try {
       await navigator.clipboard.writeText(text);
-      pushToast(`XYZ (шаг ${optStepIndex + 1}) скопирован в буфер обмена.`, 'success');
+      pushToast(t('toast.xyzCopied', { step: optStepIndex + 1 }), 'success');
     } catch {
-      pushToast('Не удалось скопировать XYZ.', 'error');
+      pushToast(t('toast.xyzCopyFailed'), 'error');
     }
   };
 
@@ -619,16 +681,17 @@ export default function App() {
     const stepNum = step?.step ?? optStepIndex + 1;
     const text = formatXyzStep(
       activeAtoms,
-      dataset.name,
+      exportMoleculeTitle,
       stepNum,
-      step?.energyEh ?? dataset.totalEnergyEh ?? null
+      step?.energyEh ?? dataset.totalEnergyEh ?? null,
+      activeExportLocale
     );
     const suffix = dataset.optimizationSteps.length > 1 ? `_step${stepNum}` : '';
     triggerDownload(
       new Blob([text], { type: 'chemical/x-xyz;charset=utf-8' }),
-      `${sanitizeFileName(dataset.name)}${suffix}.xyz`
+      `${sanitizeFileName(exportMoleculeTitle)}${suffix}.xyz`
     );
-    pushToast(`Сохранён файл .xyz (шаг ${stepNum}).`, 'success');
+    pushToast(t('toast.xyzSaved', { step: stepNum }), 'success');
   };
 
   const handleDownloadStepMol = () => {
@@ -638,28 +701,29 @@ export default function App() {
     const text = formatMolV2000(
       activeAtoms,
       activeBonds,
-      dataset.name,
+      exportMoleculeTitle,
       stepNum,
       step?.energyEh ?? dataset.totalEnergyEh ?? null,
-      dataset.charge
+      dataset.charge,
+      activeExportLocale
     );
     const suffix = dataset.optimizationSteps.length > 1 ? `_step${stepNum}` : '';
     triggerDownload(
       new Blob([text], { type: 'chemical/x-mdl-molfile;charset=utf-8' }),
-      `${sanitizeFileName(dataset.name)}${suffix}.mol`
+      `${sanitizeFileName(exportMoleculeTitle)}${suffix}.mol`
     );
-    pushToast(`Сохранён файл MDL .mol (шаг ${stepNum}).`, 'success');
+    pushToast(t('toast.molSaved', { step: stepNum }), 'success');
   };
 
   const handleDownloadMultiXyz = () => {
     if (!dataset || dataset.optimizationSteps.length < 2) return;
-    const text = formatMultiXyz(dataset.optimizationSteps, dataset.name);
+    const text = formatMultiXyz(dataset.optimizationSteps, exportMoleculeTitle, activeExportLocale);
     triggerDownload(
       new Blob([text], { type: 'chemical/x-xyz;charset=utf-8' }),
-      `${sanitizeFileName(dataset.name)}_trj_${dataset.optimizationSteps.length}steps.xyz`
+      `${sanitizeFileName(exportMoleculeTitle)}_trj_${dataset.optimizationSteps.length}steps.xyz`
     );
     pushToast(
-      `Траектория (${dataset.optimizationSteps.length} шагов) сохранена в .xyz.`,
+      t('toast.multiXyzSaved', { count: dataset.optimizationSteps.length }),
       'success'
     );
   };
@@ -670,7 +734,7 @@ export default function App() {
     const parts: string[] = [dataset.formula];
     if (dataset.optimizationSteps.length > 1 && (optStepIndex < dataset.optimizationSteps.length - 1 || optPlaying)) {
       const st = dataset.optimizationSteps[optStepIndex];
-      parts.push(`шаг ${optStepIndex + 1}/${dataset.optimizationSteps.length}`);
+      parts.push(`${t('common.step')} ${optStepIndex + 1}/${dataset.optimizationSteps.length}`);
       if (st?.energyEh !== null && st?.energyEh !== undefined) {
         parts.push(`E ${st.energyEh.toFixed(5)} Eh`);
       }
@@ -689,10 +753,16 @@ export default function App() {
       parts.push(`|μ| ${dataset.dipole.magnitudeDebye.toFixed(2)} D`);
     }
     return parts.join(' · ');
-  }, [dataset, optStepIndex, optPlaying, selectedOrbital, showOrbital, isovalue, showDipole]);
+  }, [dataset, optStepIndex, optPlaying, selectedOrbital, showOrbital, isovalue, showDipole, t]);
 
   return (
-    <div className="h-full w-full flex flex-col bg-[#F8FAFC] text-[#0F172A] overflow-hidden">
+    <I18nProvider
+      languageSetting={languageSetting}
+      exportLanguage={exportLanguage}
+      onChangeLanguage={handleChangeLanguage}
+      onChangeExportLanguage={handleChangeExportLanguage}
+    >
+      <div className="h-full w-full flex flex-col bg-[#F8FAFC] text-[#0F172A] overflow-hidden">
       {/* Hidden universal file picker */}
       <input
         ref={fileInputRef}
@@ -709,20 +779,20 @@ export default function App() {
       />
 
       {/* Strict 3-zone single-row academic top bar */}
-      <header className="h-12 shrink-0 flex items-center justify-between gap-8 px-5 bg-white border-b border-slate-200 z-30">
+      <header className="h-12 shrink-0 flex items-center justify-between gap-4 px-5 bg-white border-b border-slate-200 z-30">
         {/* Zone 1: Single wordmark */}
         <span className="text-base font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0">
           OrcaView
         </span>
 
         {/* Zone 2: Clean single-line text navigation actions */}
-        <nav className="flex items-center gap-6 text-xs font-medium text-slate-600">
+        <nav className="flex items-center gap-5 text-xs font-medium text-slate-600">
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
             className="hover:text-slate-900 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
-            Открыть файл
+            {t('nav.openFile')}
           </button>
 
           <div ref={demoMenuRef} className="relative">
@@ -731,7 +801,7 @@ export default function App() {
               onClick={() => setDemoMenuOpen((v) => !v)}
               className="hover:text-slate-900 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              Примеры ▾
+              {t('nav.demos')} ▾
             </button>
             {demoMenuOpen && (
               <div className="absolute left-0 top-full mt-2 w-64 rounded-md border border-slate-200 bg-white py-1 shadow-lg z-40">
@@ -742,8 +812,12 @@ export default function App() {
                     onClick={() => handleLoadDemo(d.id)}
                     className="w-full px-3.5 py-2 text-left hover:bg-slate-50 transition-colors cursor-pointer"
                   >
-                    <div className="text-xs font-medium text-slate-900">{d.label}</div>
-                    <div className="text-[11px] font-mono text-slate-500">{d.subtitle}</div>
+                    <div className="text-xs font-medium text-slate-900">
+                      {localizeDemoName(d.id, activeLocale)}
+                    </div>
+                    <div className="text-[11px] font-mono text-slate-500">
+                      {localizeDemoSubtitle(d.id, activeLocale)}
+                    </div>
                   </button>
                 ))}
                 <div className="my-1 border-t border-slate-100" />
@@ -755,7 +829,7 @@ export default function App() {
                   }}
                   className="w-full px-3.5 py-1.5 text-left text-xs text-slate-600 hover:bg-slate-50 hover:text-slate-900 cursor-pointer"
                 >
-                  Пустой холст
+                  {t('nav.emptyCanvas')}
                 </button>
               </div>
             )}
@@ -766,7 +840,7 @@ export default function App() {
             onClick={() => setSettingsOpen(true)}
             className="hover:text-slate-900 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
-            Настройки
+            {t('nav.settings')}
           </button>
 
           <button
@@ -774,12 +848,17 @@ export default function App() {
             onClick={() => setCsharpOpen(true)}
             className="hover:text-slate-900 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
-            C# проект
+            {t('nav.csharp')}
           </button>
         </nav>
 
-        {/* Zone 3: Single primary action (PWA install button) */}
-        <div className="flex items-center shrink-0">
+        {/* Zone 3: Language & Publication Export switcher + PWA install */}
+        <div className="flex items-center gap-2 shrink-0">
+          <LanguageSwitcher
+            decimalSeparator={decimalSeparator}
+            onDecimalSeparatorChange={setDecimalSeparator}
+            onNotify={pushToast}
+          />
           <PWAInstallButton />
         </div>
       </header>
@@ -869,8 +948,8 @@ export default function App() {
             type="button"
             onClick={() => setInspectorOpen(true)}
             className="absolute top-1/2 left-0 -translate-y-1/2 z-20 flex items-center justify-center h-14 w-6 rounded-r-md border border-l-0 border-slate-200 bg-white text-slate-500 hover:text-slate-900 shadow-xs cursor-pointer"
-            title="Показать панель инспектора (клавиша H)"
-            aria-label="Показать панель инспектора"
+            title={t('nav.showInspector')}
+            aria-label={t('nav.showInspectorAria')}
           >
             <ChevronRight className="h-4 w-4" />
           </button>
@@ -967,7 +1046,7 @@ export default function App() {
       <CSharpExportModal
         open={csharpOpen}
         onClose={() => setCsharpOpen(false)}
-        onDownloaded={() => pushToast('Архив OrcaView-NET8-WPF.zip скачан.', 'success')}
+        onDownloaded={() => pushToast(t('toast.csharpDownloaded'), 'success')}
       />
 
       {dataset && dataset.frequencies && dataset.frequencies.length > 0 && (
@@ -1023,6 +1102,7 @@ export default function App() {
           {toast.text}
         </div>
       )}
-    </div>
+      </div>
+    </I18nProvider>
   );
 }

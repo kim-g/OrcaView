@@ -7,6 +7,7 @@ import {
   OptimizationStep,
   SecondaryEnergyUnit,
 } from '../types/quantum';
+import { useI18n } from '../i18n';
 
 interface OptConvergenceChartProps {
   steps: OptimizationStep[];
@@ -21,6 +22,7 @@ export const OptConvergenceChart: React.FC<OptConvergenceChartProps> = ({
   secondaryUnit,
   onSelectStep,
 }) => {
+  const { t } = useI18n();
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
 
   const points = steps
@@ -63,10 +65,10 @@ export const OptConvergenceChart: React.FC<OptConvergenceChartProps> = ({
       : HARTREE_TO_KJMOL;
   const unitLabel =
     secondaryUnit === 'kcalmol'
-      ? 'ккал/моль'
+      ? t('unit.kcalmol')
       : secondaryUnit === 'cm1'
-      ? 'см⁻¹'
-      : 'кДж/моль';
+      ? t('unit.cm1')
+      : t('unit.kjmol');
 
   const activePoint =
     points.find((p) => p.idx === (hoverIdx ?? currentIndex)) ?? points[points.length - 1];
@@ -77,7 +79,7 @@ export const OptConvergenceChart: React.FC<OptConvergenceChartProps> = ({
     <div className="rounded-md border border-slate-200 bg-[#F8FAFC] p-2 space-y-1">
       <div className="flex items-center justify-between px-1 text-[10.5px] font-mono tabular-nums">
         <span className="font-sans font-medium text-slate-600">
-          Сходимость E (клик — шаг)
+          {t('opt.title')}
         </span>
         <span className="text-slate-700">
           #{activePoint.step}: +{secondaryUnit === 'cm1' ? Math.round(deltaFromMin) : deltaFromMin.toFixed(2)} {unitLabel}
@@ -88,7 +90,7 @@ export const OptConvergenceChart: React.FC<OptConvergenceChartProps> = ({
         viewBox={`0 0 ${w} ${h}`}
         className="w-full h-auto block"
         role="img"
-        aria-label="График сходимости энергии оптимизации"
+        aria-label={t('opt.aria')}
         onMouseLeave={() => setHoverIdx(null)}
       >
         {/* Horizontal guide lines */}
