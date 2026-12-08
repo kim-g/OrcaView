@@ -28,11 +28,166 @@ const CORNER_OFFSETS: readonly [number, number, number][] = [
   [0, 1, 1],
 ];
 
+export interface OrbitalLobe {
+  geometry: THREE.BufferGeometry;
+  center: [number, number, number];
+}
+
 export interface IsosurfacePair {
-  positive: THREE.BufferGeometry;
-  negative: THREE.BufferGeometry;
+  posLobes: OrbitalLobe[];
+  negLobes: OrbitalLobe[];
   triangleCount: number;
   extractMs: number;
+}
+
+/**
+ * Splits a triangle soup into connected-component lobes centered around each
+ * lobe's 3D bounding-box centroid so Three.js can sort transparent lobes
+ * back-to-front relative to the active camera on every frame.
+ */
+export function splitGeometryIntoLobes(
+  positions: number[],
+  normals: number[],
+  maxLobes = 64
+): OrbitalLobe[] {
+  const triCount = Math.floor(positions.length / 9);
+  if (triCount === 0) return [];
+
+  const parent = new Int32Array(triCount);
+  const rank = new Uint8Array(triCount);
+  for (let i = 0; i < triCount; i++) parent[i] = i;
+
+  const find = (x: number): number => {
+    let root = x;
+    while (parent[root] !== root) root = parent[root];
+    let cur = x;
+    while (parent[cur] !== root) {
+      const next = parent[cur];
+      parent[cur] = root;
+      cur = next;
+    }
+    return root;
+  };
+
+  const union = (a: number, b: number) => {
+    const ra = find(a);
+    const rb = find(b);
+    if (ra === rb) return;
+    if (rank[ra] < rank[rb]) {
+      parent[ra] = rb;
+    } else if (rank[ra] > rank[rb]) {
+      parent[rb] = ra;
+    } else {
+      parent[rb] = ra;
+      rank[ra]++;
+    }
+  };
+
+  const vertOwner = new Map<string, number>();
+  for (let t = 0; t < triCount; t++) {
+    const base = t * 9;
+    for (let v = 0; v < 3; v++) {
+      const o = base + v * 3;
+      const key = `${Math.round(positions[o] * 1000)},${Math.round(positions[o + 1] * 1000)},${Math.round(positions[o + 2] * 1000)}`;
+      const owner = vertOwner.get(key);
+      if (owner === undefined) {
+        vertOwner.set(key, t);
+      } else {
+        union(owner, t);
+      }
+    }
+  }
+
+  const rootToBucket = new Map<number, number>();
+  const bucketCounts: number[] = [];
+  const triBucket = new Int32Array(triCount);
+  for (let t = 0; t < triCount; t++) {
+    const r = find(t);
+    let b = rootToBucket.get(r);
+    if (b === undefined) {
+      b = bucketCounts.length;
+      rootToBucket.set(r, b);
+      bucketCounts.push(0);
+    }
+    triBucket[t] = b;
+    bucketCounts[b]++;
+  }
+
+  const numBuckets = bucketCounts.length;
+  const order = Array.from({ length: numBuckets }, (_, i) => i);
+  order.sort((a, b) => bucketCounts[b] - bucketCounts[a]);
+
+  const finalCount = Math.min(numBuckets, Math.max(1, maxLobes));
+  const remap = new Int32Array(numBuckets);
+  const finalCounts = new Int32Array(finalCount);
+  for (let i = 0; i < numBuckets; i++) {
+    const target = i < finalCount ? i : finalCount - 1;
+    remap[order[i]] = target;
+    finalCounts[target] += bucketCounts[order[i]];
+  }
+
+  const posArrays: Float32Array[] = new Array(finalCount);
+  const normArrays: Float32Array[] = new Array(finalCount);
+  const cursors = new Int32Array(finalCount);
+  const minX = new Float64Array(finalCount).fill(Infinity);
+  const minY = new Float64Array(finalCount).fill(Infinity);
+  const minZ = new Float64Array(finalCount).fill(Infinity);
+  const maxX = new Float64Array(finalCount).fill(-Infinity);
+  const maxY = new Float64Array(finalCount).fill(-Infinity);
+  const maxZ = new Float64Array(finalCount).fill(-Infinity);
+
+  for (let i = 0; i < finalCount; i++) {
+    posArrays[i] = new Float32Array(finalCounts[i] * 9);
+    normArrays[i] = new Float32Array(finalCounts[i] * 9);
+  }
+
+  for (let t = 0; t < triCount; t++) {
+    const dst = remap[triBucket[t]];
+    const srcBase = t * 9;
+    const dstBase = cursors[dst];
+    const pArr = posArrays[dst];
+    const nArr = normArrays[dst];
+    for (let v = 0; v < 3; v++) {
+      const s = srcBase + v * 3;
+      const d = dstBase + v * 3;
+      const x = positions[s];
+      const y = positions[s + 1];
+      const z = positions[s + 2];
+      pArr[d] = x;
+      pArr[d + 1] = y;
+      pArr[d + 2] = z;
+      nArr[d] = normals[s];
+      nArr[d + 1] = normals[s + 1];
+      nArr[d + 2] = normals[s + 2];
+      if (x < minX[dst]) minX[dst] = x;
+      if (x > maxX[dst]) maxX[dst] = x;
+      if (y < minY[dst]) minY[dst] = y;
+      if (y > maxY[dst]) maxY[dst] = y;
+      if (z < minZ[dst]) minZ[dst] = z;
+      if (z > maxZ[dst]) maxZ[dst] = z;
+    }
+    cursors[dst] = dstBase + 9;
+  }
+
+  const lobes: OrbitalLobe[] = new Array(finalCount);
+  for (let i = 0; i < finalCount; i++) {
+    const cx = (minX[i] + maxX[i]) * 0.5;
+    const cy = (minY[i] + maxY[i]) * 0.5;
+    const cz = (minZ[i] + maxZ[i]) * 0.5;
+    const pArr = posArrays[i];
+    for (let k = 0; k < pArr.length; k += 3) {
+      pArr[k] -= cx;
+      pArr[k + 1] -= cy;
+      pArr[k + 2] -= cz;
+    }
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.BufferAttribute(pArr, 3));
+    geometry.setAttribute('normal', new THREE.BufferAttribute(normArrays[i], 3));
+    geometry.computeBoundingSphere();
+    lobes[i] = { geometry, center: [cx, cy, cz] };
+  }
+
+  return lobes;
 }
 
 /**
@@ -269,19 +424,12 @@ export function extractOrbitalIsosurfaces(
     }
   }
 
-  const positive = new THREE.BufferGeometry();
-  positive.setAttribute('position', new THREE.Float32BufferAttribute(posPositions, 3));
-  positive.setAttribute('normal', new THREE.Float32BufferAttribute(posNormals, 3));
-  positive.computeBoundingSphere();
-
-  const negative = new THREE.BufferGeometry();
-  negative.setAttribute('position', new THREE.Float32BufferAttribute(negPositions, 3));
-  negative.setAttribute('normal', new THREE.Float32BufferAttribute(negNormals, 3));
-  negative.computeBoundingSphere();
+  const posLobes = splitGeometryIntoLobes(posPositions, posNormals);
+  const negLobes = splitGeometryIntoLobes(negPositions, negNormals);
 
   return {
-    positive,
-    negative,
+    posLobes,
+    negLobes,
     triangleCount: (posPositions.length + negPositions.length) / 9,
     extractMs: Math.round(performance.now() - t0),
   };

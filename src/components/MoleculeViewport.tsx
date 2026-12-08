@@ -185,14 +185,18 @@ function updateAllLabelScales(
 }
 
 function disposeGroup(group: THREE.Group) {
+  const disposedGeoms = new Set<THREE.BufferGeometry>();
+  const disposedMats = new Set<THREE.Material>();
   group.traverse((obj) => {
     if (obj instanceof THREE.Mesh || obj instanceof THREE.Line || obj instanceof THREE.Sprite) {
-      if ('geometry' in obj && obj.geometry) {
+      if ('geometry' in obj && obj.geometry && !disposedGeoms.has(obj.geometry)) {
+        disposedGeoms.add(obj.geometry);
         obj.geometry.dispose();
       }
       const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
       for (const m of mats) {
-        if (!m) continue;
+        if (!m || disposedMats.has(m)) continue;
+        disposedMats.add(m);
         if ('map' in m && m.map instanceof THREE.Texture) {
           m.map.dispose();
         }
@@ -201,6 +205,52 @@ function disposeGroup(group: THREE.Group) {
     }
   });
   group.clear();
+}
+
+function buildOrbitalMaterials(
+  hex: string,
+  mode: OrbitalRenderMode,
+  opacity: number
+): { front: THREE.Material; back: THREE.Material } {
+  const color = new THREE.Color(hex);
+  const back = new THREE.MeshPhysicalMaterial({
+    color,
+    roughness: 0.35,
+    metalness: 0.02,
+    clearcoat: 0,
+    transparent: true,
+    opacity: opacity * 0.28,
+    depthWrite: false,
+    side: THREE.BackSide,
+  });
+
+  if (mode === 'wireframe') {
+    return {
+      front: new THREE.MeshBasicMaterial({
+        color,
+        wireframe: true,
+        transparent: true,
+        opacity: 0.78,
+      }),
+      back,
+    };
+  }
+
+  const isTrans = mode === 'translucent';
+  return {
+    front: new THREE.MeshPhysicalMaterial({
+      color,
+      roughness: isTrans ? 0.22 : 0.34,
+      metalness: 0.04,
+      clearcoat: isTrans ? 0.45 : 0.25,
+      clearcoatRoughness: 0.2,
+      transparent: isTrans,
+      opacity: isTrans ? opacity : 1.0,
+      depthWrite: !isTrans,
+      side: isTrans ? THREE.FrontSide : THREE.DoubleSide,
+    }),
+    back,
+  };
 }
 
 export const MoleculeViewport = forwardRef<ViewportHandle, MoleculeViewportProps>(
@@ -263,10 +313,14 @@ export const MoleculeViewport = forwardRef<ViewportHandle, MoleculeViewportProps
       requestRender: () => void;
       animTargetPos: THREE.Vector3 | null;
       animTargetLook: THREE.Vector3 | null;
-      posMat: THREE.Material | null;
-      negMat: THREE.Material | null;
-      posMesh: THREE.Mesh | null;
-      negMesh: THREE.Mesh | null;
+      posFrontMat: THREE.Material | null;
+      posBackMat: THREE.Material | null;
+      negFrontMat: THREE.Material | null;
+      negBackMat: THREE.Material | null;
+      posFrontMeshes: THREE.Mesh[];
+      posBackMeshes: THREE.Mesh[];
+      negFrontMeshes: THREE.Mesh[];
+      negBackMeshes: THREE.Mesh[];
       projection: CameraProjection;
     } | null>(null);
 
@@ -571,10 +625,14 @@ export const MoleculeViewport = forwardRef<ViewportHandle, MoleculeViewportProps
         requestRender,
         animTargetPos: null,
         animTargetLook: null,
-        posMat: null,
-        negMat: null,
-        posMesh: null,
-        negMesh: null,
+        posFrontMat: null,
+        posBackMat: null,
+        negFrontMat: null,
+        negBackMat: null,
+        posFrontMeshes: [],
+        posBackMeshes: [],
+        negFrontMeshes: [],
+        negBackMeshes: [],
         projection: 'perspective',
       };
 
@@ -1056,10 +1114,14 @@ export const MoleculeViewport = forwardRef<ViewportHandle, MoleculeViewportProps
       if (!ctx) return;
 
       disposeGroup(ctx.orbitalGroup);
-      ctx.posMesh = null;
-      ctx.negMesh = null;
-      ctx.posMat = null;
-      ctx.negMat = null;
+      ctx.posFrontMeshes = [];
+      ctx.posBackMeshes = [];
+      ctx.negFrontMeshes = [];
+      ctx.negBackMeshes = [];
+      ctx.posFrontMat = null;
+      ctx.posBackMat = null;
+      ctx.negFrontMat = null;
+      ctx.negBackMat = null;
 
       if (!showOrbital || !orbitalGrid) {
         onIsoStatsRef.current?.(null);
@@ -1068,47 +1130,57 @@ export const MoleculeViewport = forwardRef<ViewportHandle, MoleculeViewportProps
       }
 
       const palette = ORBITAL_PALETTES.find((p) => p.id === paletteId) ?? ORBITAL_PALETTES[0];
-      const { positive, negative, triangleCount, extractMs } = extractOrbitalIsosurfaces(
+      const { posLobes, negLobes, triangleCount, extractMs } = extractOrbitalIsosurfaces(
         orbitalGrid,
         isovalue
       );
 
-      const makeMaterial = (hex: string): THREE.Material => {
-        if (orbitalMode === 'wireframe') {
-          return new THREE.MeshBasicMaterial({
-            color: new THREE.Color(hex),
-            wireframe: true,
-            transparent: true,
-            opacity: 0.78,
-          });
-        }
-        const isTrans = orbitalMode === 'translucent';
-        return new THREE.MeshPhysicalMaterial({
-          color: new THREE.Color(hex),
-          roughness: isTrans ? 0.22 : 0.34,
-          metalness: 0.04,
-          clearcoat: isTrans ? 0.45 : 0.25,
-          clearcoatRoughness: 0.2,
-          transparent: isTrans,
-          opacity: isTrans ? orbitalOpacity : 1.0,
-          depthWrite: !isTrans,
-          side: THREE.DoubleSide,
-        });
-      };
+      const posMats = buildOrbitalMaterials(palette.positive, orbitalMode, orbitalOpacity);
+      const negMats = buildOrbitalMaterials(palette.negative, orbitalMode, orbitalOpacity);
+      const showBack = orbitalMode === 'translucent';
 
-      const posMat = makeMaterial(palette.positive);
-      const negMat = makeMaterial(palette.negative);
+      const posFrontMeshes: THREE.Mesh[] = [];
+      const posBackMeshes: THREE.Mesh[] = [];
+      for (const lobe of posLobes) {
+        const backMesh = new THREE.Mesh(lobe.geometry, posMats.back);
+        backMesh.position.set(lobe.center[0], lobe.center[1], lobe.center[2]);
+        backMesh.renderOrder = 5;
+        backMesh.visible = showBack;
 
-      const posMesh = new THREE.Mesh(positive, posMat);
-      const negMesh = new THREE.Mesh(negative, negMat);
-      posMesh.renderOrder = 6;
-      negMesh.renderOrder = 6;
+        const frontMesh = new THREE.Mesh(lobe.geometry, posMats.front);
+        frontMesh.position.set(lobe.center[0], lobe.center[1], lobe.center[2]);
+        frontMesh.renderOrder = 6;
 
-      ctx.orbitalGroup.add(posMesh, negMesh);
-      ctx.posMesh = posMesh;
-      ctx.negMesh = negMesh;
-      ctx.posMat = posMat;
-      ctx.negMat = negMat;
+        ctx.orbitalGroup.add(backMesh, frontMesh);
+        posBackMeshes.push(backMesh);
+        posFrontMeshes.push(frontMesh);
+      }
+
+      const negFrontMeshes: THREE.Mesh[] = [];
+      const negBackMeshes: THREE.Mesh[] = [];
+      for (const lobe of negLobes) {
+        const backMesh = new THREE.Mesh(lobe.geometry, negMats.back);
+        backMesh.position.set(lobe.center[0], lobe.center[1], lobe.center[2]);
+        backMesh.renderOrder = 5;
+        backMesh.visible = showBack;
+
+        const frontMesh = new THREE.Mesh(lobe.geometry, negMats.front);
+        frontMesh.position.set(lobe.center[0], lobe.center[1], lobe.center[2]);
+        frontMesh.renderOrder = 6;
+
+        ctx.orbitalGroup.add(backMesh, frontMesh);
+        negBackMeshes.push(backMesh);
+        negFrontMeshes.push(frontMesh);
+      }
+
+      ctx.posFrontMeshes = posFrontMeshes;
+      ctx.posBackMeshes = posBackMeshes;
+      ctx.negFrontMeshes = negFrontMeshes;
+      ctx.negBackMeshes = negBackMeshes;
+      ctx.posFrontMat = posMats.front;
+      ctx.posBackMat = posMats.back;
+      ctx.negFrontMat = negMats.front;
+      ctx.negBackMat = negMats.back;
 
       onIsoStatsRef.current?.({ triangles: triangleCount, extractMs });
       ctx.requestRender();
@@ -1119,40 +1191,34 @@ export const MoleculeViewport = forwardRef<ViewportHandle, MoleculeViewportProps
     // 9. Fast material-only update when mode, opacity, or palette changes (zero re-meshing!)
     useEffect(() => {
       const ctx = threeRef.current;
-      if (!ctx || !ctx.posMesh || !ctx.negMesh) return;
+      if (!ctx) return;
+      if (ctx.posFrontMeshes.length === 0 && ctx.negFrontMeshes.length === 0) return;
 
       const palette = ORBITAL_PALETTES.find((p) => p.id === paletteId) ?? ORBITAL_PALETTES[0];
-      const makeMaterial = (hex: string): THREE.Material => {
-        if (orbitalMode === 'wireframe') {
-          return new THREE.MeshBasicMaterial({
-            color: new THREE.Color(hex),
-            wireframe: true,
-            transparent: true,
-            opacity: 0.78,
-          });
-        }
-        const isTrans = orbitalMode === 'translucent';
-        return new THREE.MeshPhysicalMaterial({
-          color: new THREE.Color(hex),
-          roughness: isTrans ? 0.22 : 0.34,
-          metalness: 0.04,
-          clearcoat: isTrans ? 0.45 : 0.25,
-          clearcoatRoughness: 0.2,
-          transparent: isTrans,
-          opacity: isTrans ? orbitalOpacity : 1.0,
-          depthWrite: !isTrans,
-          side: THREE.DoubleSide,
-        });
-      };
+      const posMats = buildOrbitalMaterials(palette.positive, orbitalMode, orbitalOpacity);
+      const negMats = buildOrbitalMaterials(palette.negative, orbitalMode, orbitalOpacity);
+      const showBack = orbitalMode === 'translucent';
 
-      ctx.posMat?.dispose();
-      ctx.negMat?.dispose();
-      const posMat = makeMaterial(palette.positive);
-      const negMat = makeMaterial(palette.negative);
-      ctx.posMesh.material = posMat;
-      ctx.negMesh.material = negMat;
-      ctx.posMat = posMat;
-      ctx.negMat = negMat;
+      ctx.posFrontMat?.dispose();
+      ctx.posBackMat?.dispose();
+      ctx.negFrontMat?.dispose();
+      ctx.negBackMat?.dispose();
+
+      for (const m of ctx.posFrontMeshes) m.material = posMats.front;
+      for (const m of ctx.posBackMeshes) {
+        m.material = posMats.back;
+        m.visible = showBack;
+      }
+      for (const m of ctx.negFrontMeshes) m.material = negMats.front;
+      for (const m of ctx.negBackMeshes) {
+        m.material = negMats.back;
+        m.visible = showBack;
+      }
+
+      ctx.posFrontMat = posMats.front;
+      ctx.posBackMat = posMats.back;
+      ctx.negFrontMat = negMats.front;
+      ctx.negBackMat = negMats.back;
       ctx.requestRender();
     }, [orbitalMode, orbitalOpacity, paletteId]);
 
