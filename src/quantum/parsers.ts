@@ -279,7 +279,7 @@ export function parseOrcaOut(text: string, fileName: string): MoleculeDataset {
   // Parse BASIS SET IN INPUT FORMAT (if printed via !PrintBasis / !LargePrint)
   const basisSet = parseOrcaBasisFromOut(lines, finalAtoms);
 
-  // Parse MOLECULAR ORBITALS coefficient matrix (if printed via !PrintMOs / !LargePrint)
+  // Parse MOLECULAR ORBITALS coefficient matrix (if printed via !PrintMOs / !LargePrint / Print[P_MOs] 1)
   if (basisSet) {
     const moMatrix = parseOrcaMoMatrixFromOut(lines, basisSet.totalFunctions);
     if (moMatrix.alpha.size > 0) {
@@ -303,14 +303,18 @@ export function parseOrcaOut(text: string, fileName: string): MoleculeDataset {
           });
         }
       }
+    } else if (moMatrix.foundHeader) {
+      warnings.push(
+        'В .out найден раздел MOLECULAR ORBITALS, но не удалось распознать матрицу коэффициентов. Попробуйте открыть .json (orca_2json), .molden (orca_2mkl) или .cube.'
+      );
     } else {
       warnings.push(
-        'В .out найден базис, но отсутствует матрица МО. Добавьте !PrintMOs или откройте .json (orca_2json) / .molden / .cube.'
+        'В .out найден базис, но раздел MOLECULAR ORBITALS отсутствует. Проверьте, что расчёт SCF завершился, добавьте !PrintMOs (или %output Print[P_MOs] 1 end), либо откройте .json (orca_2json) / .molden / .cube.'
       );
     }
   } else if (orbitals.length > 0) {
     warnings.push(
-      'Для 3D-рендеринга орбиталей напрямую из .out добавьте в расчёт ORCA ключевые слова !PrintBasis !PrintMOs — или перетащите сюда .json (orca_2json), .molden или .cube.'
+      'Для 3D-рендеринга орбиталей напрямую из .out добавьте в расчёт ORCA !PrintBasis !PrintMOs (или %output Print[P_Basis] 2 Print[P_MOs] 1 end) — либо откройте .json (orca_2json), .molden или .cube.'
     );
   }
 
@@ -879,7 +883,13 @@ function parseOrcaBasisFromOut(lines: string[], atoms: Atom[]): BasisSet | undef
         break;
       }
     }
-    if (trimmed.startsWith('BASIS SET STATISTICS') || trimmed.startsWith('AUXILIARY BASIS SET')) {
+    if (
+      trimmed.startsWith('BASIS SET STATISTICS') ||
+      trimmed.startsWith('AUXILIARY BASIS SET') ||
+      trimmed.startsWith('ECP PARAMETERS') ||
+      trimmed.startsWith('DFT GRID') ||
+      /^J-AUX|^C-AUX|^CABS/i.test(trimmed)
+    ) {
       break;
     }
     const newGtoMatch = trimmed.match(/^NewGTO\s+([A-Za-z]{1,2})\b/i);
@@ -888,17 +898,17 @@ function parseOrcaBasisFromOut(lines: string[], atoms: Atom[]): BasisSet | undef
       if (!elementShells.has(currentElem)) elementShells.set(currentElem, []);
       continue;
     }
-    if (trimmed.toLowerCase() === 'end') {
+    // ORCA 5/6 writes "end;" (with semicolon) at the end of each NewGTO block
+    if (/^end;?\s*$/i.test(trimmed)) {
       currentElem = null;
       continue;
     }
     if (currentElem) {
-      const shellMatch = trimmed.match(/^([SPDF])\s+(\d+)\s*$/i);
+      const shellMatch = trimmed.match(/^([SPDFGHI])\s+(\d+)\s*$/i);
       if (shellMatch) {
         const lChar = shellMatch[1].toUpperCase();
         const nPrim = Number.parseInt(shellMatch[2], 10);
         const lMap: Record<string, 0 | 1 | 2 | 3> = { S: 0, P: 1, D: 2, F: 3 };
-        const l = lMap[lChar];
         const primitives: GaussianPrimitive[] = [];
         for (let p = 0; p < nPrim && i + 1 < lines.length; p++) {
           i++;
@@ -915,12 +925,14 @@ function parseOrcaBasisFromOut(lines: string[], atoms: Atom[]): BasisSet | undef
             });
           }
         }
-        elementShells.get(currentElem)!.push({
-          angularMomentum: l,
-          isSpherical: true, // ORCA uses pure spherical 5D/7F harmonics
-          ordering: 'orca',
-          primitives,
-        });
+        if (lChar in lMap) {
+          elementShells.get(currentElem)!.push({
+            angularMomentum: lMap[lChar],
+            isSpherical: true, // ORCA uses pure spherical 5D/7F harmonics
+            ordering: 'orca',
+            primitives,
+          });
+        }
       }
     }
   }
@@ -941,24 +953,42 @@ function parseOrcaBasisFromOut(lines: string[], atoms: Atom[]): BasisSet | undef
   return { shells, totalFunctions };
 }
 
-function parseOrcaMoMatrixFromOut(lines: string[], nBasis: number) {
+const FLOAT_TOKEN_RE = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eEdD][+-]?\d+)?$/;
+const DASH_SEP_RE = /^(?:-{3,}\s*)+$/;
+const AO_ROW_RE = /^\d+\s*[A-Za-z]{1,2}\s+\d*[spdfghi]/i;
+const MO_HEADER_RE =
+  /^(?:(?:RHF|RKS|UHF|UKS|ROHF|ROKS|FINAL|CONVERGED|CANONICAL|SPIN\s+(?:UP|DOWN)\s+)?MOLECULAR\s+ORBITALS?(?:\s+COEFFICIENTS)?(?:\s*\([^)]*\))?|CANONICAL\s+ORBITALS|QUASI-RESTRICTED\s+ORBITALS)\s*:?$/i;
+const MO_STOP_SECTION_RE =
+  /^(?:MULLIKEN|LOEWDIN|MAYER|HIRSHFELD|CHELPG|DIPOLE|QUADRUPOLE|POLARIZABILITY|TOTAL\s+ENERGY|FINAL\s+SINGLE|ORCA\s+|TIMINGS|MAXIMUM\s+MEMORY|VIBRATIONAL|IR\s+SPECTRUM|ABSORPTION\s+SPECTRUM|TD-DFT|CIS|SCF\s+|CARTESIAN|INTERNAL\s+COORDINATES|DENSITY|POPULATION|BOND\s+ORDER|MAGNETIC|EPR|NMR|SHARK|CPCM|SMD|COSMO|SOLVATION)\b/i;
+
+function parseColumnIndexHeader(trimmed: string): number[] | null {
+  const tokens = trimmed.split(/\s+/);
+  if (tokens.length === 0 || tokens.length > 16) return null;
+  const indices: number[] = [];
+  for (const tok of tokens) {
+    const m = tok.match(/^(\d+)(?:[a-z]\d*)?$/i);
+    if (!m) return null;
+    const val = Number.parseInt(m[1], 10);
+    if (!Number.isFinite(val)) return null;
+    if (indices.length > 0 && val <= indices[indices.length - 1]) return null;
+    indices.push(val);
+  }
+  return indices;
+}
+
+function parseOrcaMoBlockAt(lines: string[], start: number, nBasis: number) {
   const alpha = new Map<number, Float32Array>();
   const beta = new Map<number, Float32Array>();
   const alphaEnergies = new Map<number, number>();
   const alphaOccs = new Map<number, number>();
 
-  let start = -1;
-  for (let i = lines.length - 1; i >= 0; i--) {
-    if (lines[i].trim() === 'MOLECULAR ORBITALS') {
-      start = i;
-      break;
-    }
-  }
-  if (start === -1) return { alpha, beta, alphaEnergies, alphaOccs };
-
   let isBeta = false;
-  let i = start + 2;
   let seenZero = false;
+  let i = start + 1;
+  // Skip underline directly below header (e.g. "------------------")
+  if (i < lines.length && DASH_SEP_RE.test(lines[i].trim())) {
+    i++;
+  }
 
   while (i < lines.length) {
     const trimmed = lines[i].trim();
@@ -966,64 +996,181 @@ function parseOrcaMoMatrixFromOut(lines: string[], nBasis: number) {
       i++;
       continue;
     }
-    if (trimmed.startsWith('---') && alpha.size > 0 && !lines[i + 1]?.trim().match(/^\d+[A-Za-z]/)) {
-      break;
+
+    // Detect spin channel switches for UHF/UKS
+    if (/^(?:SPIN\s+DOWN|BETA)\s+ORBITALS?\b/i.test(trimmed)) {
+      isBeta = true;
+      i++;
+      continue;
     }
-    if (/^[A-Z][A-Z\s]{6,}$/.test(trimmed) && !trimmed.includes('SPIN')) {
+    if (/^(?:SPIN\s+UP|ALPHA)\s+ORBITALS?\b/i.test(trimmed)) {
+      isBeta = false;
+      i++;
+      continue;
+    }
+
+    // Detect start of next major ORCA section
+    if (DASH_SEP_RE.test(trimmed)) {
+      const nextTrimmed = lines[i + 1]?.trim() ?? '';
+      if (MO_STOP_SECTION_RE.test(nextTrimmed)) {
+        break;
+      }
+      if (
+        alpha.size > 0 &&
+        nextTrimmed &&
+        !AO_ROW_RE.test(nextTrimmed) &&
+        !parseColumnIndexHeader(nextTrimmed) &&
+        !/^(?:SPIN|ALPHA|BETA|MOLECULAR\s+ORBITAL)/i.test(nextTrimmed)
+      ) {
+        // Real banner separator like "-----\nNEW SECTION\n-----"
+        const afterNext = lines[i + 2]?.trim() ?? '';
+        if (DASH_SEP_RE.test(afterNext) || /^[A-Z][A-Z0-9\s\-/()]{5,}$/.test(nextTrimmed)) {
+          break;
+        }
+      }
+      i++;
+      continue;
+    }
+
+    if (MO_STOP_SECTION_RE.test(trimmed)) {
       break;
     }
 
-    // Header row of integer MO indices: e.g. "0        1        2        3"
-    const idxTokens = trimmed.split(/\s+/);
-    if (idxTokens.length > 0 && idxTokens.every((t) => /^\d+$/.test(t))) {
-      const colIndices = idxTokens.map((t) => Number.parseInt(t, 10));
+    // Header row of integer MO indices: e.g. "0        1        2        3        4        5"
+    const colIndices = parseColumnIndexHeader(trimmed);
+    if (colIndices) {
+      // Dynamically inspect the next 1..6 lines to find optional energy, occupancy, symmetry, and "----" separator
+      let scan = i + 1;
+      let foundSep = -1;
+      let firstAoRow = -1;
+      const numericMetaRows: number[][] = [];
+
+      while (scan < lines.length && scan <= i + 7) {
+        const st = lines[scan].trim();
+        if (!st) {
+          scan++;
+          continue;
+        }
+        if (DASH_SEP_RE.test(st)) {
+          foundSep = scan;
+          break;
+        }
+        if (AO_ROW_RE.test(st)) {
+          firstAoRow = scan;
+          break;
+        }
+        const toks = st.split(/\s+/);
+        if (toks.length === colIndices.length && toks.every((tk) => FLOAT_TOKEN_RE.test(tk))) {
+          numericMetaRows.push(toks.map(parseFortranFloat));
+        }
+        scan++;
+      }
+
+      const dataStart = foundSep !== -1 ? foundSep + 1 : firstAoRow;
+      if (dataStart === -1) {
+        i++;
+        continue;
+      }
+
+      // Verify first non-empty line at dataStart actually has at least colIndices.length float coefficients
+      let probe = dataStart;
+      while (probe < lines.length && !lines[probe].trim()) probe++;
+      const probeParts = (lines[probe]?.trim() ?? '').split(/\s+/);
+      const probeCoeffStart = probeParts.length - colIndices.length;
+      const looksLikeCoeffRow =
+        probeCoeffStart >= 1 &&
+        probeParts.slice(probeCoeffStart).every((tk) => FLOAT_TOKEN_RE.test(tk));
+
+      if (!looksLikeCoeffRow) {
+        i++;
+        continue;
+      }
+
       if (colIndices[0] === 0 && seenZero) {
         isBeta = true;
       }
       if (colIndices[0] === 0) seenZero = true;
 
       const targetMap = isBeta ? beta : alpha;
-      for (const ci of colIndices) {
-        if (!targetMap.has(ci)) targetMap.set(ci, new Float32Array(nBasis));
-      }
+      const colBufs = colIndices.map((ci) => {
+        const existing = targetMap.get(ci);
+        return existing ?? new Float32Array(nBasis);
+      });
 
-      // Next line: energies
-      const eneLine = lines[i + 1]?.trim().split(/\s+/) ?? [];
-      if (!isBeta && eneLine.length === colIndices.length) {
-        colIndices.forEach((ci, k) => alphaEnergies.set(ci, parseFortranFloat(eneLine[k])));
-      }
-      // Next line: occupancies
-      const occLine = lines[i + 2]?.trim().split(/\s+/) ?? [];
-      if (!isBeta && occLine.length === colIndices.length) {
-        colIndices.forEach((ci, k) => alphaOccs.set(ci, parseFortranFloat(occLine[k])));
-      }
-
-      // Skip separator line "---"
-      i += 4;
       let row = 0;
-      while (i < lines.length && row < nBasis) {
-        const rl = lines[i].trim();
+      let rIdx = probe;
+      while (rIdx < lines.length) {
+        const rl = lines[rIdx].trim();
         if (!rl) break;
+        if (DASH_SEP_RE.test(rl) || MO_STOP_SECTION_RE.test(rl)) break;
         const parts = rl.split(/\s+/);
-        // Format: "0C   1s   0.99421  -0.23140 ..."
         const coeffStart = parts.length - colIndices.length;
-        if (coeffStart >= 1) {
+        if (coeffStart < 1) break;
+        const tail = parts.slice(coeffStart);
+        if (!tail.every((tk) => FLOAT_TOKEN_RE.test(tk))) break;
+        // Stop if we somehow hit the next integer header line without a blank line
+        if (coeffStart === 0) break;
+
+        if (row < nBasis) {
           for (let k = 0; k < colIndices.length; k++) {
-            const v = parseFortranFloat(parts[coeffStart + k]);
+            const v = parseFortranFloat(tail[k]);
             if (Number.isFinite(v)) {
-              targetMap.get(colIndices[k])![row] = v;
+              colBufs[k][row] = v;
             }
           }
-          row++;
         }
-        i++;
+        row++;
+        rIdx++;
       }
-      continue;
+
+      if (row > 0) {
+        colIndices.forEach((ci, k) => {
+          targetMap.set(ci, colBufs[k]);
+        });
+        if (!isBeta && numericMetaRows.length >= 1) {
+          colIndices.forEach((ci, k) => alphaEnergies.set(ci, numericMetaRows[0][k]));
+        }
+        if (!isBeta && numericMetaRows.length >= 2) {
+          colIndices.forEach((ci, k) => alphaOccs.set(ci, numericMetaRows[1][k]));
+        }
+        i = rIdx;
+        continue;
+      }
     }
+
     i++;
   }
 
   return { alpha, beta, alphaEnergies, alphaOccs };
+}
+
+function parseOrcaMoMatrixFromOut(lines: string[], nBasis: number) {
+  const candidates: number[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const raw = lines[i];
+    // Skip echoed input lines like "|  3> !PrintMOs"
+    if (raw.startsWith('|')) continue;
+    const trimmed = raw.trim();
+    if (MO_HEADER_RE.test(trimmed)) {
+      candidates.push(i);
+    }
+  }
+
+  // Try candidate sections from last (final converged orbitals) to first
+  for (let c = candidates.length - 1; c >= 0; c--) {
+    const parsed = parseOrcaMoBlockAt(lines, candidates[c], nBasis);
+    if (parsed.alpha.size > 0) {
+      return { ...parsed, foundHeader: true };
+    }
+  }
+
+  return {
+    alpha: new Map<number, Float32Array>(),
+    beta: new Map<number, Float32Array>(),
+    alphaEnergies: new Map<number, number>(),
+    alphaOccs: new Map<number, number>(),
+    foundHeader: candidates.length > 0,
+  };
 }
 
 /**
