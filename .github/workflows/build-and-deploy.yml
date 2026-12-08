@@ -139,7 +139,8 @@ jobs:
           fi
 
           PROTO="$(echo "${FTP_PROTOCOL:-auto}" | tr '[:upper:]' '[:lower:]' | xargs)"
-          REMOTE_DIR="${FTP_SERVER_DIR:-/}"
+          # Убираем случайные пробелы и кавычки вокруг пути из секрета FTP_SERVER_DIR
+          REMOTE_DIR="$(printf '%s' "${FTP_SERVER_DIR:-/}" | sed -e "s/^[[:space:]\"']*//" -e "s/[[:space:]\"']*$//")"
           if [ -z "$REMOTE_DIR" ]; then
             REMOTE_DIR="/"
           fi
@@ -151,7 +152,10 @@ jobs:
           elif [ "$PROTO" = "ftps" ]; then
             PORT="${FTP_PORT:-21}"
             SCHEME="ftp"
-            PROTO_OPTS="set ftp:ssl-allow yes; set ftp:ssl-force yes; set ftp:ssl-protect-data yes; set ssl:verify-certificate no"
+            PROTO_OPTS="set ftp:ssl-allow yes
+          set ftp:ssl-force yes
+          set ftp:ssl-protect-data yes
+          set ssl:verify-certificate no"
           elif [ "$PROTO" = "ftp" ]; then
             PORT="${FTP_PORT:-21}"
             SCHEME="ftp"
@@ -160,35 +164,32 @@ jobs:
             # auto: использует TLS если сервер поддерживает AUTH TLS, иначе откатывается на FTP без ошибки 502
             PORT="${FTP_PORT:-21}"
             SCHEME="ftp"
-            PROTO_OPTS="set ftp:ssl-allow yes; set ftp:ssl-force no; set ftp:ssl-protect-data no; set ssl:verify-certificate no"
+            PROTO_OPTS="set ftp:ssl-allow yes
+          set ftp:ssl-force no
+          set ftp:ssl-protect-data no
+          set ssl:verify-certificate no"
           fi
 
-          echo "Deploying ./dist/ -> ${SCHEME}://${FTP_SERVER}:${PORT}${REMOTE_DIR} (mode: ${PROTO})"
-          lftp --env-password -u "${FTP_USERNAME}" -p "${PORT}" "${SCHEME}://${FTP_SERVER}" -e "
-            set cmd:fail-exit yes;
-            set net:timeout 25;
-            set net:max-retries 3;
-            set net:reconnect-interval-base 5;
-            set ftp:passive-mode yes;
-            set ftp:use-mlsd no;
-            set ftp:use-feat no;
-            set ftp:list-options -a;
-            ${PROTO_OPTS};
-            mirror --reverse --delete --overwrite --verbose --parallel=2 \
-              --exclude-glob .git* \
-              --exclude-glob .well-known/ \
-              --exclude-glob .well-known/** \
-              --exclude-glob update.sh \
-              --exclude-glob deploy-update.php \
-              --exclude-glob deploy-config.php \
-              --exclude-glob .env \
-              --exclude-glob .user.ini \
-              --exclude-glob php.ini \
-              --exclude-glob cgi-bin/ \
-              --exclude-glob cgi-bin/** \
-              ./dist/ \"${REMOTE_DIR}\";
-            bye
-          "
+          LFTP_SCRIPT="$(mktemp)"
+          trap 'rm -f "$LFTP_SCRIPT"' EXIT
+          cat <<EOF > "$LFTP_SCRIPT"
+          set cmd:fail-exit yes
+          set net:timeout 25
+          set net:max-retries 3
+          set net:reconnect-interval-base 5
+          set ftp:passive-mode yes
+          set ftp:use-mlsd no
+          set ftp:use-feat no
+          set ftp:list-options -a
+          ${PROTO_OPTS}
+          cd ${REMOTE_DIR}
+          pwd
+          mirror --reverse --delete --overwrite --verbose --parallel=2 --exclude-glob .git* --exclude-glob .well-known/ --exclude-glob .well-known/** --exclude-glob update.sh --exclude-glob deploy-update.php --exclude-glob deploy-config.php --exclude-glob .env --exclude-glob .user.ini --exclude-glob php.ini --exclude-glob cgi-bin/ --exclude-glob cgi-bin/** ./dist .
+          bye
+          EOF
+
+          echo "Deploying ./dist -> ${SCHEME}://${FTP_SERVER}:${PORT} (dir: ${REMOTE_DIR}, mode: ${PROTO})"
+          lftp --env-password -u "${FTP_USERNAME}" -p "${PORT}" "${SCHEME}://${FTP_SERVER}" -f "$LFTP_SCRIPT"
 
       - name: Trigger PHP update webhook (if secrets are configured)
         if: steps.deploy_cfg.outputs.has_webhook == 'true'
