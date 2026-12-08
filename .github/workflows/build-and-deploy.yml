@@ -84,7 +84,7 @@ jobs:
           ls -lh orcaview-dist.zip
 
       - name: Upload workflow artifact
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v6
         with:
           name: orcaview-dist
           path: orcaview-dist.zip
@@ -123,28 +123,72 @@ jobs:
             echo "has_webhook=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Auto-deploy via FTP/FTPS (if secrets are configured)
+      - name: Auto-deploy via FTP/FTPS/SFTP (if secrets are configured)
         if: steps.deploy_cfg.outputs.has_ftp == 'true'
-        uses: SamKirkland/FTP-Deploy-Action@v4.3.5
-        with:
-          server: ${{ secrets.FTP_SERVER }}
-          username: ${{ secrets.FTP_USERNAME }}
-          password: ${{ secrets.FTP_PASSWORD }}
-          protocol: ${{ secrets.FTP_PROTOCOL || 'ftps' }}
-          port: ${{ secrets.FTP_PORT || '21' }}
-          local-dir: ./dist/
-          server-dir: ${{ secrets.FTP_SERVER_DIR || '/' }}
-          exclude: |
-            **/.git*
-            **/.git*/**
-            **/.well-known/**
-            **/update.sh
-            **/deploy-update.php
-            **/deploy-config.php
-            **/.env
-            **/.user.ini
-            **/php.ini
-            **/cgi-bin/**
+        env:
+          FTP_SERVER: ${{ secrets.FTP_SERVER }}
+          FTP_USERNAME: ${{ secrets.FTP_USERNAME }}
+          LFTP_PASSWORD: ${{ secrets.FTP_PASSWORD }}
+          FTP_PROTOCOL: ${{ secrets.FTP_PROTOCOL }}
+          FTP_PORT: ${{ secrets.FTP_PORT }}
+          FTP_SERVER_DIR: ${{ secrets.FTP_SERVER_DIR }}
+        run: |
+          if ! command -v lftp >/dev/null 2>&1; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq lftp >/dev/null
+          fi
+
+          PROTO="$(echo "${FTP_PROTOCOL:-auto}" | tr '[:upper:]' '[:lower:]' | xargs)"
+          REMOTE_DIR="${FTP_SERVER_DIR:-/}"
+          if [ -z "$REMOTE_DIR" ]; then
+            REMOTE_DIR="/"
+          fi
+
+          if [ "$PROTO" = "sftp" ]; then
+            PORT="${FTP_PORT:-22}"
+            SCHEME="sftp"
+            PROTO_OPTS="set sftp:auto-confirm yes"
+          elif [ "$PROTO" = "ftps" ]; then
+            PORT="${FTP_PORT:-21}"
+            SCHEME="ftp"
+            PROTO_OPTS="set ftp:ssl-allow yes; set ftp:ssl-force yes; set ftp:ssl-protect-data yes; set ssl:verify-certificate no"
+          elif [ "$PROTO" = "ftp" ]; then
+            PORT="${FTP_PORT:-21}"
+            SCHEME="ftp"
+            PROTO_OPTS="set ftp:ssl-allow no"
+          else
+            # auto: использует TLS если сервер поддерживает AUTH TLS, иначе откатывается на FTP без ошибки 502
+            PORT="${FTP_PORT:-21}"
+            SCHEME="ftp"
+            PROTO_OPTS="set ftp:ssl-allow yes; set ftp:ssl-force no; set ftp:ssl-protect-data no; set ssl:verify-certificate no"
+          fi
+
+          echo "Deploying ./dist/ -> ${SCHEME}://${FTP_SERVER}:${PORT}${REMOTE_DIR} (mode: ${PROTO})"
+          lftp --env-password -u "${FTP_USERNAME}" -p "${PORT}" "${SCHEME}://${FTP_SERVER}" -e "
+            set cmd:fail-exit yes;
+            set net:timeout 25;
+            set net:max-retries 3;
+            set net:reconnect-interval-base 5;
+            set ftp:passive-mode yes;
+            set ftp:use-mlsd no;
+            set ftp:use-feat no;
+            set ftp:list-options -a;
+            ${PROTO_OPTS};
+            mirror --reverse --delete --overwrite --verbose --parallel=2 \
+              --exclude-glob .git* \
+              --exclude-glob .well-known/ \
+              --exclude-glob .well-known/** \
+              --exclude-glob update.sh \
+              --exclude-glob deploy-update.php \
+              --exclude-glob deploy-config.php \
+              --exclude-glob .env \
+              --exclude-glob .user.ini \
+              --exclude-glob php.ini \
+              --exclude-glob cgi-bin/ \
+              --exclude-glob cgi-bin/** \
+              ./dist/ \"${REMOTE_DIR}\";
+            bye
+          "
 
       - name: Trigger PHP update webhook (if secrets are configured)
         if: steps.deploy_cfg.outputs.has_webhook == 'true'
