@@ -1,5 +1,6 @@
 import {
   Atom,
+  AtomicPopulations,
   AU_TO_DEBYE,
   BasisSet,
   BasisShell,
@@ -329,6 +330,12 @@ export function parseOrcaOut(text: string, fileName: string): MoleculeDataset {
     tdDftDipoleType,
   } = parseOrcaTdDftFromOut(lines, orbitals, multiplicity, isUnrestricted);
 
+  // Parse final Mulliken & Loewdin atomic charges and spin populations (ORCA 4/5/6)
+  const { atomicCharges, atomicSpins } = parseOrcaPopulationsFromOut(lines, finalAtoms.length);
+
+  // Detect implicit solvation model / solvent name (CPCM / CPCMC / SMD / COSMO)
+  const { solvent, solventName, solvationModel } = parseOrcaSolvationFromOut(lines);
+
   const baseName = fileName.replace(/\.(out|log|txt)$/i, '');
 
   return {
@@ -340,6 +347,9 @@ export function parseOrcaOut(text: string, fileName: string): MoleculeDataset {
     orcaVersion,
     method,
     basisName,
+    solvent,
+    solventName,
+    solvationModel,
     charge,
     multiplicity,
     isUnrestricted,
@@ -350,6 +360,8 @@ export function parseOrcaOut(text: string, fileName: string): MoleculeDataset {
     bonds: inferBonds(finalAtoms),
     optimizationSteps,
     dipole,
+    atomicCharges,
+    atomicSpins,
     orbitals,
     basisSet,
     hasHessian,
@@ -361,6 +373,223 @@ export function parseOrcaOut(text: string, fileName: string): MoleculeDataset {
     electronicTransitions: electronicTransitions.length > 0 ? electronicTransitions : undefined,
     warnings,
   };
+}
+
+/**
+ * Parses the last Mulliken & Loewdin atomic charges and spin populations tables
+ * from an ORCA 4/5/6 .out file (both closed-shell RHF/RKS and open-shell UHF/UKS/ROHF).
+ */
+export function parseOrcaPopulationsFromOut(
+  lines: string[],
+  atomCount: number
+): {
+  atomicCharges?: AtomicPopulations;
+  atomicSpins?: AtomicPopulations;
+} {
+  if (atomCount <= 0) return {};
+
+  let mullikenCharges: number[] | undefined;
+  let loewdinCharges: number[] | undefined;
+  let mullikenSpins: number[] | undefined;
+  let loewdinSpins: number[] | undefined;
+
+  const isDashedLine = (s: string) => /^[-=]{6,}$/.test(s);
+  const rowRe =
+    /^\s*(\d+)\s+[A-Za-z]{1,3}\s*:\s*([+-]?\d+(?:\.\d+)?(?:[eEdD][+-]?\d+)?)(?:\s+([+-]?\d+(?:\.\d+)?(?:[eEdD][+-]?\d+)?))?/;
+
+  const parseNum = (tok: string) => Number.parseFloat(tok.replace(/[dD]/g, 'e'));
+
+  const readTable = (startLine: number, expectTwoCols: boolean) => {
+    let j = startLine;
+    // Skip underline dashes and blank lines right under header
+    while (j < lines.length) {
+      const t = lines[j].trim();
+      if (t === '' || isDashedLine(t)) {
+        j++;
+        continue;
+      }
+      break;
+    }
+    const col1 = new Array<number>(atomCount);
+    const col2 = new Array<number>(atomCount);
+    let count = 0;
+    let hasCol2 = false;
+
+    for (; j < lines.length; j++) {
+      const line = lines[j];
+      const t = line.trim();
+      if (
+        t === '' ||
+        isDashedLine(t) ||
+        /^Sum of atomic/i.test(t) ||
+        /^Sum of /i.test(t)
+      ) {
+        if (count > 0) break;
+        continue;
+      }
+      const m = line.match(rowRe);
+      if (!m) {
+        if (count > 0) break;
+        return null;
+      }
+      const idx = Number.parseInt(m[1], 10);
+      if (idx < 0 || idx >= atomCount) continue;
+      const v1 = parseNum(m[2]);
+      if (!Number.isFinite(v1)) continue;
+      if (col1[idx] === undefined) count++;
+      col1[idx] = v1;
+      if (m[3] !== undefined) {
+        const v2 = parseNum(m[3]);
+        if (Number.isFinite(v2)) {
+          col2[idx] = v2;
+          hasCol2 = true;
+        }
+      }
+    }
+
+    if (count !== atomCount) return null;
+    const validCol2 =
+      hasCol2 && expectTwoCols && col2.every((v) => typeof v === 'number' && Number.isFinite(v));
+    return { col1, col2: validCol2 ? col2 : undefined, endLine: j };
+  };
+
+  for (let i = 0; i < lines.length; i++) {
+    const t = lines[i].trim();
+    if (
+      /^MULLIKEN\s+ATOMIC\s+CHARGES\s+AND\s+SPIN\s+(?:POPULATIONS|DENSITIES)\s*$/i.test(t)
+    ) {
+      const res = readTable(i + 1, true);
+      if (res) {
+        mullikenCharges = res.col1;
+        if (res.col2) mullikenSpins = res.col2;
+        i = res.endLine;
+      }
+    } else if (/^MULLIKEN\s+ATOMIC\s+CHARGES\s*$/i.test(t)) {
+      const res = readTable(i + 1, false);
+      if (res) {
+        mullikenCharges = res.col1;
+        i = res.endLine;
+      }
+    } else if (/^MULLIKEN\s+ATOMIC\s+SPIN\s+(?:POPULATIONS|DENSITIES)\s*$/i.test(t)) {
+      const res = readTable(i + 1, false);
+      if (res) {
+        mullikenSpins = res.col1;
+        i = res.endLine;
+      }
+    } else if (
+      /^LOEWDIN\s+ATOMIC\s+CHARGES\s+AND\s+SPIN\s+(?:POPULATIONS|DENSITIES)\s*$/i.test(t)
+    ) {
+      const res = readTable(i + 1, true);
+      if (res) {
+        loewdinCharges = res.col1;
+        if (res.col2) loewdinSpins = res.col2;
+        i = res.endLine;
+      }
+    } else if (/^LOEWDIN\s+ATOMIC\s+CHARGES\s*$/i.test(t)) {
+      const res = readTable(i + 1, false);
+      if (res) {
+        loewdinCharges = res.col1;
+        i = res.endLine;
+      }
+    } else if (/^LOEWDIN\s+ATOMIC\s+SPIN\s+(?:POPULATIONS|DENSITIES)\s*$/i.test(t)) {
+      const res = readTable(i + 1, false);
+      if (res) {
+        loewdinSpins = res.col1;
+        i = res.endLine;
+      }
+    }
+  }
+
+  const atomicCharges: AtomicPopulations | undefined =
+    mullikenCharges || loewdinCharges
+      ? { mulliken: mullikenCharges, loewdin: loewdinCharges }
+      : undefined;
+
+  const atomicSpins: AtomicPopulations | undefined =
+    mullikenSpins || loewdinSpins
+      ? { mulliken: mullikenSpins, loewdin: loewdinSpins }
+      : undefined;
+
+  return { atomicCharges, atomicSpins };
+}
+
+/**
+ * Detects implicit solvation model and solvent name (CPCM / CPCMC / SMD / COSMO)
+ * from ORCA echoed input lines or solvation section headers.
+ */
+export function parseOrcaSolvationFromOut(lines: string[]): {
+  solvent?: string;
+  solventName?: string;
+  solvationModel?: string;
+} {
+  let solvationModel: string | undefined;
+  let solventName: string | undefined;
+  let customEpsilon: string | undefined;
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    // Strip echoed input prefix like "|  8> "
+    const stripped = line.replace(/^\|\s*\d+>\s*/, '').trim();
+
+    if (stripped.startsWith('!')) {
+      const m = stripped.match(/\b(CPCMC?|SMD|COSMO|DRACO)\s*\(\s*([^)]+?)\s*\)/i);
+      if (m) {
+        solvationModel = m[1].toUpperCase();
+        solventName = m[2].trim();
+        break;
+      }
+      if (!solvationModel && /\bCPCMC\b/i.test(stripped)) solvationModel = 'CPCMC';
+      else if (!solvationModel && /\bCPCM\b/i.test(stripped)) solvationModel = 'CPCM';
+      else if (!solvationModel && /\bSMD\b/i.test(stripped)) solvationModel = 'SMD';
+    }
+
+    if (/^solvent\s+["']([^"']+)["']/i.test(stripped)) {
+      const m = stripped.match(/^solvent\s+["']([^"']+)["']/i);
+      if (m) solventName = m[1].trim();
+    }
+
+    if (/^smdsolvent\s+["']([^"']+)["']/i.test(stripped)) {
+      const m = stripped.match(/^smdsolvent\s+["']([^"']+)["']/i);
+      if (m) {
+        solvationModel = 'SMD';
+        solventName = m[1].trim();
+      }
+    }
+
+    if (/^epsilon\s+([0-9]+(?:\.[0-9]+)?)/i.test(stripped)) {
+      const m = stripped.match(/^epsilon\s+([0-9]+(?:\.[0-9]+)?)/i);
+      if (m) customEpsilon = m[1];
+    }
+
+    if (!solvationModel && /CPCM SOLVATION MODEL/i.test(line)) {
+      solvationModel = 'CPCM';
+    }
+    if (/SMD SOLVATION MODEL/i.test(line)) {
+      solvationModel = 'SMD';
+    }
+    if (!solventName && /^\s*Solvent\s*(?:Name)?\s*[:.]+\s*([A-Za-z0-9, _-]+?)\s*$/i.test(line)) {
+      const m = line.match(/^\s*Solvent\s*(?:Name)?\s*[:.]+\s*([A-Za-z0-9, _-]+?)\s*$/i);
+      if (m && !/^(none|vacuum|gas|true|false|yes|no)$/i.test(m[1].trim())) {
+        solventName = m[1].trim();
+      }
+    }
+  }
+
+  if (!solventName && solvationModel && customEpsilon) {
+    solventName = `ε = ${customEpsilon}`;
+  }
+
+  const solvent = solventName
+    ? solvationModel
+      ? `${solventName} (${solvationModel})`
+      : solventName
+    : solvationModel;
+
+  return { solvent, solventName, solvationModel };
+}
+
+export function parseOrcaSolventFromOut(lines: string[]): string | undefined {
+  return parseOrcaSolvationFromOut(lines).solvent;
 }
 
 /**
@@ -1284,6 +1513,28 @@ export function parseOrcaJson(text: string, fileName: string): MoleculeDataset {
     }
   }
 
+  const extractNumArr = (arr: unknown): number[] | undefined => {
+    if (!Array.isArray(arr) || arr.length !== atoms.length) return undefined;
+    const out = arr.map((v) => Number(v));
+    return out.every((n) => Number.isFinite(n)) ? out : undefined;
+  };
+  const mullikenChg = extractNumArr(
+    mol.MullikenCharges ?? mol.AtomicCharges?.Mulliken ?? data.MullikenCharges
+  );
+  const loewdinChg = extractNumArr(
+    mol.LoewdinCharges ?? mol.AtomicCharges?.Loewdin ?? data.LoewdinCharges
+  );
+  const mullikenSpin = extractNumArr(
+    mol.MullikenSpins ?? mol.AtomicSpins?.Mulliken ?? data.MullikenSpins
+  );
+  const loewdinSpin = extractNumArr(
+    mol.LoewdinSpins ?? mol.AtomicSpins?.Loewdin ?? data.LoewdinSpins
+  );
+  const atomicCharges =
+    mullikenChg || loewdinChg ? { mulliken: mullikenChg, loewdin: loewdinChg } : undefined;
+  const atomicSpins =
+    mullikenSpin || loewdinSpin ? { mulliken: mullikenSpin, loewdin: loewdinSpin } : undefined;
+
   return {
     id: makeId('orca-json'),
     name: fileName.replace(/\.json$/i, ''),
@@ -1298,6 +1549,8 @@ export function parseOrcaJson(text: string, fileName: string): MoleculeDataset {
     atoms,
     bonds: inferBonds(atoms),
     optimizationSteps: [{ step: 1, energyEh: null, atoms }],
+    atomicCharges,
+    atomicSpins,
     orbitals,
     basisSet,
     warnings: [],

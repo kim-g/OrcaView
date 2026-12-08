@@ -164,6 +164,10 @@ function createFormaldehydeDemo(): MoleculeDataset {
       magnitudeAu: magAu,
       magnitudeDebye: magAu * AU_TO_DEBYE,
     },
+    atomicCharges: {
+      mulliken: [-0.341812, 0.149428, 0.096192, 0.096192],
+      loewdin: [-0.26845, 0.082114, 0.093168, 0.093168],
+    },
     orbitals,
     basisSet,
     hasHessian: true,
@@ -398,6 +402,16 @@ function createBenzeneDemo(): MoleculeDataset {
       magnitudeAu: 0,
       magnitudeDebye: 0,
     },
+    atomicCharges: {
+      mulliken: [
+        -0.11842, -0.11842, -0.11842, -0.11842, -0.11842, -0.11842,
+        0.11842, 0.11842, 0.11842, 0.11842, 0.11842, 0.11842,
+      ],
+      loewdin: [
+        -0.08915, -0.08915, -0.08915, -0.08915, -0.08915, -0.08915,
+        0.08915, 0.08915, 0.08915, 0.08915, 0.08915, 0.08915,
+      ],
+    },
     orbitals,
     basisSet,
     hasHessian: true,
@@ -571,6 +585,10 @@ function createWaterDemo(): MoleculeDataset {
       debye: [0, dipoleAu[1] * AU_TO_DEBYE, 0],
       magnitudeAu: magAu,
       magnitudeDebye: magAu * AU_TO_DEBYE,
+    },
+    atomicCharges: {
+      mulliken: [-0.524618, 0.262309, 0.262309],
+      loewdin: [-0.386412, 0.193206, 0.193206],
     },
     orbitals,
     basisSet,

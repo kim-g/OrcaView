@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronRight } from 'lucide-react';
 import {
   AppSettings,
+  AtomOverlayMode,
   CameraProjection,
   DecimalSeparator,
   DipoleConvention,
@@ -28,6 +29,7 @@ import {
   sanitizeFileName,
   triggerDownload,
 } from './utils/exporters';
+import { buildPopulationXlsxBlob } from './utils/populationXlsx';
 import { DEMO_CATALOG, getDemoDataset } from './quantum/demos';
 import {
   inspectGbwBinary,
@@ -46,7 +48,12 @@ import {
   MoleculeViewport,
   ViewportHandle,
 } from './components/MoleculeViewport';
-import { InspectorPanel, InspectorTab } from './components/InspectorPanel';
+import {
+  getVisibleInspectorTabIds,
+  InspectorPanel,
+  InspectorTab,
+} from './components/InspectorPanel';
+import { MoleculeNavPad } from './components/MoleculeNavPad';
 import { BottomDock } from './components/BottomDock';
 import { SettingsModal } from './components/SettingsModal';
 import { GbwHelperModal } from './components/GbwHelperModal';
@@ -174,7 +181,7 @@ export default function App() {
   // UI chrome state
   const [inspectorOpen, setInspectorOpen] = useState<boolean>(true);
   const [dockVisible, setDockVisible] = useState<boolean>(true);
-  const [inspectorTab, setInspectorTab] = useState<InspectorTab>('orbitals');
+  const [inspectorTab, setInspectorTab] = useState<InspectorTab>('overview');
   const [demoMenuOpen, setDemoMenuOpen] = useState<boolean>(false);
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
   const [gbwModalOpen, setGbwModalOpen] = useState<boolean>(false);
@@ -186,6 +193,8 @@ export default function App() {
   const [optSpeed, setOptSpeed] = useState<1 | 2 | 4>(1);
   const [measureMode, setMeasureMode] = useState<boolean>(false);
   const [selectedAtoms, setSelectedAtoms] = useState<number[]>([]);
+  const [atomOverlayMode, setAtomOverlayMode] = useState<AtomOverlayMode>('none');
+  const [atomOverlayColorMap, setAtomOverlayColorMap] = useState<boolean>(false);
   const [isExporting, setIsExporting] = useState<boolean>(false);
   const [toast, setToast] = useState<ToastState | null>(null);
 
@@ -535,6 +544,9 @@ export default function App() {
           const { dataset: finalDs, merged } = mergeDatasetsIfCompatible(workingDataset, parsed);
           workingDataset = finalDs;
           setDataset(finalDs);
+          if (!merged) {
+            setInspectorTab('overview');
+          }
 
           const severeImag = (finalDs.frequencies ?? []).filter((m) => m.freqCm1 < -50);
           if (severeImag.length > 0) {
@@ -565,9 +577,68 @@ export default function App() {
   const handleLoadDemo = (demoId: string) => {
     const demo = getDemoDataset(demoId);
     setDataset(demo);
+    setInspectorTab('overview');
     setDemoMenuOpen(false);
     pushToast(t('toast.demoLoaded', { name: localizeDemoName(demoId, activeLocale) }), 'info');
   };
+
+  // Auto-fallback to Overview if the active tab is not available for the current dataset
+  useEffect(() => {
+    const visible = getVisibleInspectorTabIds(dataset);
+    if (!visible.includes(inspectorTab)) {
+      setInspectorTab('overview');
+    }
+  }, [dataset, inspectorTab]);
+
+  // Auto-reset charge/spin overlay if the newly loaded dataset lacks the selected scheme
+  useEffect(() => {
+    if (!dataset) {
+      setAtomOverlayMode('none');
+      return;
+    }
+    const n = dataset.atoms.length;
+    const valid =
+      atomOverlayMode === 'none' ||
+      (atomOverlayMode === 'charge-mulliken' && dataset.atomicCharges?.mulliken?.length === n) ||
+      (atomOverlayMode === 'charge-loewdin' && dataset.atomicCharges?.loewdin?.length === n) ||
+      (atomOverlayMode === 'spin-mulliken' && dataset.atomicSpins?.mulliken?.length === n) ||
+      (atomOverlayMode === 'spin-loewdin' && dataset.atomicSpins?.loewdin?.length === n);
+    if (!valid) {
+      setAtomOverlayMode('none');
+    }
+  }, [dataset, atomOverlayMode]);
+
+  const handleExportPopulationXlsx = useCallback(
+    async (kind: 'charges' | 'spins') => {
+      if (!dataset || !viewportRef.current) return;
+      const populations = kind === 'charges' ? dataset.atomicCharges : dataset.atomicSpins;
+      if (!populations?.mulliken && !populations?.loewdin) return;
+      try {
+        const snapshot = await viewportRef.current.captureNumberedSnapshot();
+        const blob = await buildPopulationXlsxBlob({
+          kind,
+          atoms: dataset.atoms,
+          populations,
+          moleculeName: dataset.name,
+          solvent: dataset.solvent,
+          locale: activeExportLocale,
+          imagePngBase64: snapshot.base64,
+          imageWidth: snapshot.width,
+          imageHeight: snapshot.height,
+        });
+        const suffix = kind === 'charges' ? 'charges' : 'spins';
+        triggerDownload(blob, `${sanitizeFileName(dataset.name)}_${suffix}.xlsx`);
+        pushToast(
+          t(kind === 'charges' ? 'toast.chargesXlsxSaved' : 'toast.spinsXlsxSaved'),
+          'success'
+        );
+      } catch (err) {
+        console.error(err);
+        pushToast(t('toast.xlsxError'), 'error');
+      }
+    },
+    [dataset, activeExportLocale, pushToast, t]
+  );
 
   const handleClearCanvas = () => {
     setDataset(null);
@@ -575,6 +646,7 @@ export default function App() {
     setSelectedOrbitalKey(null);
     setIsoStats(null);
     setSelectedAtoms([]);
+    setAtomOverlayMode('none');
     pushToast(t('toast.canvasCleared'), 'info');
   };
 
@@ -942,6 +1014,12 @@ export default function App() {
             onClearCanvas={handleClearCanvas}
             onSaveAsDefaults={handleSaveCurrentAsDefaults}
             onCopyXyz={handleCopyXyz}
+            atomOverlayMode={atomOverlayMode}
+            onAtomOverlayModeChange={setAtomOverlayMode}
+            atomOverlayColorMap={atomOverlayColorMap}
+            onToggleAtomOverlayColorMap={() => setAtomOverlayColorMap((v) => !v)}
+            onExportChargesXlsx={() => handleExportPopulationXlsx('charges')}
+            onExportSpinsXlsx={() => handleExportPopulationXlsx('spins')}
           />
         ) : (
           <button
@@ -962,6 +1040,10 @@ export default function App() {
             atoms={activeAtoms}
             bonds={activeBonds}
             dipole={dataset?.dipole}
+            atomicCharges={dataset?.atomicCharges}
+            atomicSpins={dataset?.atomicSpins}
+            atomOverlayMode={atomOverlayMode}
+            atomOverlayColorMap={atomOverlayColorMap}
             orbitalGrid={orbitalGrid}
             showOrbital={showOrbital}
             isComputingOrbital={isComputingOrbital}
@@ -988,6 +1070,16 @@ export default function App() {
             onLoadDemo={handleLoadDemo}
             hasDataset={!!dataset}
             viewportCaption={dockVisible ? viewportCaption : undefined}
+          />
+
+          {/* Right-side collapsible molecule movement & rotation panel (collapsed by default) */}
+          <MoleculeNavPad
+            visible={!!dataset}
+            onPan={(dx, dy) => viewportRef.current?.panMolecule(dx, dy)}
+            onCenter={() => viewportRef.current?.centerMolecule()}
+            onRotate={(yaw, pitch) => viewportRef.current?.rotateMolecule(yaw, pitch)}
+            onRoll={(deg) => viewportRef.current?.rollMolecule(deg)}
+            onResetView={() => viewportRef.current?.setCameraPreset('reset')}
           />
 
           {/* Collapsible bottom dock (shown when a molecule is loaded) */}

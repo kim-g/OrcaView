@@ -11,6 +11,8 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { Upload, FileCode2, Atom as AtomIcon } from 'lucide-react';
 import {
   Atom,
+  AtomicPopulations,
+  AtomOverlayMode,
   Bond,
   CameraProjection,
   DipoleConvention,
@@ -29,18 +31,37 @@ import { localizeDemoName, useI18n } from '../i18n';
 
 export type CameraPreset = 'iso' | 'x' | 'y' | 'z' | 'reset';
 
+export interface NumberedSnapshotResult {
+  base64: string;
+  width: number;
+  height: number;
+}
+
 export interface ViewportHandle {
   setCameraPreset: (preset: CameraPreset) => void;
+  /** Shifts molecule visually on screen: +dx = right, +dy = up (in world Å scaled to view) */
+  panMolecule: (dx: number, dy: number) => void;
+  /** Centers molecule in the viewport preserving current rotation & roll */
+  centerMolecule: () => void;
+  /** Rotates molecule relative to screen axes: +yawDeg = right, +pitchDeg = up */
+  rotateMolecule: (yawDeg: number, pitchDeg: number) => void;
+  /** Rotates molecule in screen plane: +deg = clockwise, -deg = counter-clockwise */
+  rollMolecule: (deg: number) => void;
   captureScreenshot: (opts: {
     bg: ScreenshotBackground;
     scale: 1 | 2 | 3 | 4;
   }) => Promise<Blob>;
+  captureNumberedSnapshot: () => Promise<NumberedSnapshotResult>;
 }
 
 interface MoleculeViewportProps {
   atoms: Atom[];
   bonds: Bond[];
   dipole?: DipoleMoment;
+  atomicCharges?: AtomicPopulations;
+  atomicSpins?: AtomicPopulations;
+  atomOverlayMode?: AtomOverlayMode;
+  atomOverlayColorMap?: boolean;
   orbitalGrid: VolumetricGrid | null;
   showOrbital: boolean;
   isComputingOrbital: boolean;
@@ -253,12 +274,79 @@ function buildOrbitalMaterials(
   };
 }
 
+function lerpHex(hexA: string, hexB: string, t: number): string {
+  const c = Math.max(0, Math.min(1, t));
+  const a = new THREE.Color(hexA);
+  const b = new THREE.Color(hexB);
+  a.lerp(b, c);
+  return `#${a.getHexString()}`;
+}
+
+function resolveOverlayData(
+  mode: AtomOverlayMode | undefined,
+  atomCount: number,
+  atomicCharges?: AtomicPopulations,
+  atomicSpins?: AtomicPopulations
+): {
+  values: number[];
+  isSpin: boolean;
+  scheme: 'Mulliken' | 'Loewdin';
+  min: number;
+  max: number;
+  maxAbs: number;
+} | null {
+  if (!mode || mode === 'none' || atomCount === 0) return null;
+  let values: number[] | undefined;
+  let isSpin = false;
+  let scheme: 'Mulliken' | 'Loewdin' = 'Mulliken';
+
+  if (mode === 'charge-mulliken') {
+    values = atomicCharges?.mulliken;
+    scheme = 'Mulliken';
+  } else if (mode === 'charge-loewdin') {
+    values = atomicCharges?.loewdin;
+    scheme = 'Loewdin';
+  } else if (mode === 'spin-mulliken') {
+    values = atomicSpins?.mulliken;
+    isSpin = true;
+    scheme = 'Mulliken';
+  } else if (mode === 'spin-loewdin') {
+    values = atomicSpins?.loewdin;
+    isSpin = true;
+    scheme = 'Loewdin';
+  }
+
+  if (!values || values.length !== atomCount) return null;
+  let min = Infinity;
+  let max = -Infinity;
+  for (const v of values) {
+    if (v < min) min = v;
+    if (v > max) max = v;
+  }
+  const maxAbs = Math.max(Math.abs(min), Math.abs(max));
+  return { values, isSpin, scheme, min, max, maxAbs };
+}
+
+function overlayValueToHex(val: number, maxAbs: number, isSpin: boolean): string {
+  const neutral = '#F1F5F9';
+  if (maxAbs < 1e-6) return neutral;
+  const t = Math.min(1, Math.abs(val) / maxAbs);
+  if (isSpin) {
+    return val >= 0 ? lerpHex(neutral, '#0D9488', t) : lerpHex(neutral, '#D97706', t);
+  }
+  return val >= 0 ? lerpHex(neutral, '#2563EB', t) : lerpHex(neutral, '#DC2626', t);
+}
+
 export const MoleculeViewport = forwardRef<ViewportHandle, MoleculeViewportProps>(
   function MoleculeViewport(props, ref) {
     const {
       atoms,
       bonds,
       dipole,
+      atomicCharges,
+      atomicSpins,
+      atomOverlayMode = 'none',
+      atomOverlayColorMap = false,
       orbitalGrid,
       showOrbital,
       isComputingOrbital,
@@ -681,12 +769,98 @@ export const MoleculeViewport = forwardRef<ViewportHandle, MoleculeViewportProps
         else if (preset === 'z') target.set(c.x, c.y, c.z + dist);
         else target.set(c.x + dist * 0.62, c.y + dist * 0.44, c.z + dist * 0.72);
 
+        ctx.activeCam.up.set(0, 1, 0);
+        ctx.perspCam.up.set(0, 1, 0);
+        ctx.orthoCam.up.set(0, 1, 0);
         ctx.animTargetPos = target;
         ctx.animTargetLook = c.clone();
         if (ctx.activeCam instanceof THREE.OrthographicCamera) {
           ctx.activeCam.zoom = 1;
           ctx.activeCam.updateProjectionMatrix();
         }
+        ctx.requestRender();
+      },
+      panMolecule(dx: number, dy: number) {
+        const ctx = threeRef.current;
+        if (!ctx) return;
+        ctx.animTargetPos = null;
+        ctx.animTargetLook = null;
+        const cam = ctx.activeCam;
+        const dist = Math.max(cam.position.distanceTo(ctx.controls.target), 1);
+        const scale =
+          cam instanceof THREE.OrthographicCamera
+            ? ((cam.top - cam.bottom) / Math.max(cam.zoom, 0.05)) * 0.06
+            : dist * 0.055;
+
+        const forward = new THREE.Vector3()
+          .subVectors(ctx.controls.target, cam.position)
+          .normalize();
+        const right = new THREE.Vector3().crossVectors(forward, cam.up).normalize();
+        const screenUp = new THREE.Vector3().crossVectors(right, forward).normalize();
+
+        // Moving molecule visually right (+dx) / up (+dy) shifts camera left / down
+        const shift = new THREE.Vector3()
+          .addScaledVector(right, -dx * scale)
+          .addScaledVector(screenUp, -dy * scale);
+        cam.position.add(shift);
+        ctx.controls.target.add(shift);
+        cam.lookAt(ctx.controls.target);
+        ctx.requestRender();
+      },
+      centerMolecule() {
+        const ctx = threeRef.current;
+        if (!ctx) return;
+        ctx.animTargetPos = null;
+        ctx.animTargetLook = null;
+        const cam = ctx.activeCam;
+        const offset = new THREE.Vector3().subVectors(cam.position, ctx.controls.target);
+        ctx.controls.target.copy(ctx.center);
+        cam.position.copy(ctx.center).add(offset);
+        cam.lookAt(ctx.controls.target);
+        ctx.requestRender();
+      },
+      rotateMolecule(yawDeg: number, pitchDeg: number) {
+        const ctx = threeRef.current;
+        if (!ctx) return;
+        ctx.animTargetPos = null;
+        ctx.animTargetLook = null;
+        const cam = ctx.activeCam;
+        const offset = new THREE.Vector3().subVectors(cam.position, ctx.controls.target);
+        const forward = offset.clone().negate().normalize();
+        const right = new THREE.Vector3().crossVectors(forward, cam.up).normalize();
+        const screenUp = new THREE.Vector3().crossVectors(right, forward).normalize();
+
+        const qYaw = new THREE.Quaternion().setFromAxisAngle(
+          screenUp,
+          THREE.MathUtils.degToRad(-yawDeg)
+        );
+        const qPitch = new THREE.Quaternion().setFromAxisAngle(
+          right,
+          THREE.MathUtils.degToRad(pitchDeg)
+        );
+        const q = qYaw.multiply(qPitch);
+        offset.applyQuaternion(q);
+        cam.up.applyQuaternion(q).normalize();
+        cam.position.copy(ctx.controls.target).add(offset);
+        cam.lookAt(ctx.controls.target);
+        ctx.requestRender();
+      },
+      rollMolecule(deg: number) {
+        const ctx = threeRef.current;
+        if (!ctx) return;
+        ctx.animTargetPos = null;
+        ctx.animTargetLook = null;
+        const cam = ctx.activeCam;
+        const camBack = new THREE.Vector3()
+          .subVectors(cam.position, ctx.controls.target)
+          .normalize();
+        // +deg rotates molecule clockwise on screen => rotate camera.up by +deg around camBack (+Z_screen)
+        const qRoll = new THREE.Quaternion().setFromAxisAngle(
+          camBack,
+          THREE.MathUtils.degToRad(deg)
+        );
+        cam.up.applyQuaternion(qRoll).normalize();
+        cam.lookAt(ctx.controls.target);
         ctx.requestRender();
       },
       async captureScreenshot({ bg, scale }) {
@@ -746,6 +920,161 @@ export const MoleculeViewport = forwardRef<ViewportHandle, MoleculeViewportProps
           renderer.render(scene, activeCam);
         }
       },
+      async captureNumberedSnapshot() {
+        const ctx = threeRef.current;
+        const container = mountRef.current;
+        if (!ctx || !container) throw new Error(t('viewport.notInit'));
+
+        const { renderer, scene, activeCam } = ctx;
+        const prevBg = scene.background;
+        const prevPixelRatio = renderer.getPixelRatio();
+        const prevClearAlpha = renderer.getClearAlpha();
+        const prevClearColor = new THREE.Color();
+        renderer.getClearColor(prevClearColor);
+
+        const prevVis = {
+          label: ctx.labelGroup.visible,
+          dipole: ctx.dipoleGroup.visible,
+          orbital: ctx.orbitalGroup.visible,
+          axes: ctx.axesGroup.visible,
+          measure: ctx.measureGroup.visible,
+        };
+
+        const w = Math.max(container.clientWidth, 1);
+        const h = Math.max(container.clientHeight, 1);
+        const maxDim = Math.max(w, h);
+        const safeScale = Math.min(2, 2200 / maxDim);
+        const pw = Math.max(1, Math.round(w * safeScale));
+        const ph = Math.max(1, Math.round(h * safeScale));
+
+        try {
+          scene.background = new THREE.Color(0xffffff);
+          renderer.setClearColor(0xffffff, 1);
+          ctx.labelGroup.visible = false;
+          ctx.dipoleGroup.visible = false;
+          ctx.orbitalGroup.visible = false;
+          ctx.axesGroup.visible = false;
+          ctx.measureGroup.visible = false;
+
+          renderer.setPixelRatio(safeScale);
+          renderer.setSize(w, h, false);
+          activeCam.updateMatrixWorld();
+          renderer.render(scene, activeCam);
+
+          // Composite WebGL frame onto 2D canvas and overlay crisp 1-based atom numbers
+          const full = document.createElement('canvas');
+          full.width = pw;
+          full.height = ph;
+          const fctx = full.getContext('2d')!;
+          fctx.fillStyle = '#FFFFFF';
+          fctx.fillRect(0, 0, pw, ph);
+          fctx.drawImage(renderer.domElement, 0, 0, pw, ph);
+
+          const projected = ctx.atomMeshes
+            .map((mesh) => {
+              const p = mesh.position.clone().project(activeCam);
+              const idx = Number(mesh.userData.atomIndex ?? 0);
+              return {
+                num: idx + 1,
+                x: (p.x * 0.5 + 0.5) * pw,
+                y: (-p.y * 0.5 + 0.5) * ph,
+                z: p.z,
+              };
+            })
+            .sort((a, b) => b.z - a.z);
+
+          const nAtoms = projected.length;
+          const fontPx = Math.round(
+            (nAtoms > 70 ? 11 : nAtoms > 35 ? 13 : nAtoms > 15 ? 15 : 18) * safeScale
+          );
+          fctx.font = `700 ${fontPx}px "Inter", "Segoe UI", Arial, sans-serif`;
+          fctx.textAlign = 'center';
+          fctx.textBaseline = 'middle';
+          fctx.lineJoin = 'round';
+          fctx.lineWidth = Math.max(2.5, fontPx * 0.24);
+
+          let minX = pw;
+          let minY = ph;
+          let maxX = 0;
+          let maxY = 0;
+
+          // Scan rendered pixels to find tight bounding box of the molecule
+          const imgData = fctx.getImageData(0, 0, pw, ph).data;
+          const step = Math.max(1, Math.floor(Math.min(pw, ph) / 360));
+          for (let y = 0; y < ph; y += step) {
+            const rowOff = y * pw * 4;
+            for (let x = 0; x < pw; x += step) {
+              const o = rowOff + x * 4;
+              if (imgData[o] < 248 || imgData[o + 1] < 248 || imgData[o + 2] < 248) {
+                if (x < minX) minX = x;
+                if (x > maxX) maxX = x;
+                if (y < minY) minY = y;
+                if (y > maxY) maxY = y;
+              }
+            }
+          }
+
+          for (const item of projected) {
+            const label = String(item.num);
+            fctx.strokeStyle = 'rgba(255,255,255,0.92)';
+            fctx.strokeText(label, item.x, item.y);
+            fctx.fillStyle = '#0F172A';
+            fctx.fillText(label, item.x, item.y);
+
+            const halfW = fctx.measureText(label).width * 0.6 + 6;
+            const halfH = fontPx * 0.7 + 6;
+            if (item.x - halfW < minX) minX = item.x - halfW;
+            if (item.x + halfW > maxX) maxX = item.x + halfW;
+            if (item.y - halfH < minY) minY = item.y - halfH;
+            if (item.y + halfH > maxY) maxY = item.y + halfH;
+          }
+
+          // Fallback if molecule was outside frame
+          if (maxX <= minX || maxY <= minY) {
+            minX = 0;
+            minY = 0;
+            maxX = pw;
+            maxY = ph;
+          }
+
+          const pad = Math.round(28 * safeScale);
+          const cropX = Math.max(0, Math.floor(minX - pad));
+          const cropY = Math.max(0, Math.floor(minY - pad));
+          const cropR = Math.min(pw, Math.ceil(maxX + pad));
+          const cropB = Math.min(ph, Math.ceil(maxY + pad));
+          const cw = Math.max(64, cropR - cropX);
+          const ch = Math.max(64, cropB - cropY);
+
+          const out = document.createElement('canvas');
+          out.width = cw;
+          out.height = ch;
+          const octx = out.getContext('2d')!;
+          octx.fillStyle = '#FFFFFF';
+          octx.fillRect(0, 0, cw, ch);
+          octx.drawImage(full, cropX, cropY, cw, ch, 0, 0, cw, ch);
+
+          // Thin crisp black border matching reference screenshot
+          const bw = Math.max(2, Math.round(1.5 * safeScale));
+          octx.strokeStyle = '#0F172A';
+          octx.lineWidth = bw;
+          octx.strokeRect(bw / 2, bw / 2, cw - bw, ch - bw);
+
+          const dataUrl = out.toDataURL('image/png', 1.0);
+          const base64 = dataUrl.replace(/^data:image\/png;base64,/, '');
+          return { base64, width: cw, height: ch };
+        } finally {
+          ctx.labelGroup.visible = prevVis.label;
+          ctx.dipoleGroup.visible = prevVis.dipole;
+          ctx.orbitalGroup.visible = prevVis.orbital;
+          ctx.axesGroup.visible = prevVis.axes;
+          ctx.measureGroup.visible = prevVis.measure;
+          scene.background = prevBg;
+          renderer.setClearColor(prevClearColor, prevClearAlpha);
+          renderer.setPixelRatio(prevPixelRatio);
+          renderer.setSize(w, h, false);
+          renderer.render(scene, activeCam);
+        }
+      },
     }));
 
     // 3. Camera projection switch (Perspective <-> Orthographic)
@@ -757,6 +1086,7 @@ export const MoleculeViewport = forwardRef<ViewportHandle, MoleculeViewportProps
       const oldCam = ctx.activeCam;
       const newCam = cameraProjection === 'orthographic' ? ctx.orthoCam : ctx.perspCam;
       newCam.position.copy(oldCam.position);
+      newCam.up.copy(oldCam.up);
       newCam.quaternion.copy(oldCam.quaternion);
 
       if (newCam instanceof THREE.OrthographicCamera) {
@@ -823,6 +1153,19 @@ export const MoleculeViewport = forwardRef<ViewportHandle, MoleculeViewportProps
         return m;
       };
 
+      const overlay = resolveOverlayData(
+        atomOverlayMode,
+        atoms.length,
+        atomicCharges,
+        atomicSpins
+      );
+      const getAtomColorHex = (atom: Atom): string => {
+        if (overlay && atomOverlayColorMap) {
+          return overlayValueToHex(overlay.values[atom.index] ?? 0, overlay.maxAbs, overlay.isSpin);
+        }
+        return getElementBySymbol(atom.symbol).cpkColor;
+      };
+
       const minB = new THREE.Vector3(Infinity, Infinity, Infinity);
       const maxB = new THREE.Vector3(-Infinity, -Infinity, -Infinity);
 
@@ -836,7 +1179,7 @@ export const MoleculeViewport = forwardRef<ViewportHandle, MoleculeViewportProps
             : Math.max(0.22, el.covalentRadius * 0.52);
 
         const isSel = selectedAtoms.includes(a.index);
-        const mesh = new THREE.Mesh(unitSphere, getAtomMat(el.cpkColor, isSel));
+        const mesh = new THREE.Mesh(unitSphere, getAtomMat(getAtomColorHex(a), isSel));
         mesh.position.set(a.x, a.y, a.z);
         mesh.scale.setScalar(radius);
         mesh.userData.atomIndex = a.index;
@@ -862,7 +1205,37 @@ export const MoleculeViewport = forwardRef<ViewportHandle, MoleculeViewportProps
           ctx.moleculeGroup.add(halo);
         }
 
-        if (showAtomLabels) {
+        if (overlay) {
+          const val = overlay.values[a.index] ?? 0;
+          const signStr = val > 0.0004 ? '+' : '';
+          const valStr = `${signStr}${val.toFixed(3)}`;
+          const txt = showAtomLabels ? `${a.symbol}${a.index + 1} ${valStr}` : valStr;
+          const txtColor = overlay.isSpin
+            ? val > 0.005
+              ? '#0F766E'
+              : val < -0.005
+              ? '#B45309'
+              : '#475569'
+            : val > 0.005
+            ? '#1D4ED8'
+            : val < -0.005
+            ? '#B91C1C'
+            : '#475569';
+          const bgColor = overlay.isSpin
+            ? val > 0.005
+              ? 'rgba(240,253,250,0.95)'
+              : val < -0.005
+              ? 'rgba(255,251,235,0.95)'
+              : 'rgba(255,255,255,0.92)'
+            : val > 0.005
+            ? 'rgba(239,246,255,0.95)'
+            : val < -0.005
+            ? 'rgba(254,242,242,0.95)'
+            : 'rgba(255,255,255,0.92)';
+          const sp = createTextSprite(txt, txtColor, bgColor, 0.31);
+          sp.position.set(a.x, a.y + radius + 0.25, a.z);
+          ctx.labelGroup.add(sp);
+        } else if (showAtomLabels) {
           const sp = createTextSprite(`${a.symbol}${a.index + 1}`, '#0F172A', 'rgba(255,255,255,0.9)', 0.3);
           sp.position.set(a.x, a.y + radius + 0.24, a.z);
           ctx.labelGroup.add(sp);
@@ -884,10 +1257,8 @@ export const MoleculeViewport = forwardRef<ViewportHandle, MoleculeViewportProps
           const a = atoms[b.from];
           const c = atoms[b.to];
           if (!a || !c) continue;
-          const ea = getElementBySymbol(a.symbol);
-          const ec = getElementBySymbol(c.symbol);
-          const matA = getAtomMat(ea.cpkColor, false);
-          const matC = getAtomMat(ec.cpkColor, false);
+          const matA = getAtomMat(getAtomColorHex(a), false);
+          const matC = getAtomMat(getAtomColorHex(c), false);
 
           _vecA.set(a.x, a.y, a.z);
           _vecB.set(c.x, c.y, c.z);
@@ -946,6 +1317,9 @@ export const MoleculeViewport = forwardRef<ViewportHandle, MoleculeViewportProps
       if (prevAtomCountRef.current !== atoms.length) {
         prevAtomCountRef.current = atoms.length;
         const dist = Math.max(radius * 2.8, 4.4);
+        ctx.activeCam.up.set(0, 1, 0);
+        ctx.perspCam.up.set(0, 1, 0);
+        ctx.orthoCam.up.set(0, 1, 0);
         ctx.controls.target.copy(ctx.center);
         ctx.activeCam.position.set(
           ctx.center.x + dist * 0.56,
@@ -965,7 +1339,18 @@ export const MoleculeViewport = forwardRef<ViewportHandle, MoleculeViewportProps
       }
 
       ctx.requestRender();
-    }, [atoms, bonds, moleculeStyle, showAtomLabels, geometryQuality, selectedAtoms]);
+    }, [
+      atoms,
+      bonds,
+      moleculeStyle,
+      showAtomLabels,
+      geometryQuality,
+      selectedAtoms,
+      atomOverlayMode,
+      atomOverlayColorMap,
+      atomicCharges,
+      atomicSpins,
+    ]);
 
     // 5. Axes visibility & label scale refresh
     useEffect(() => {
@@ -1268,6 +1653,32 @@ export const MoleculeViewport = forwardRef<ViewportHandle, MoleculeViewportProps
             <span>{t('viewport.computingMo')}</span>
           </div>
         )}
+
+        {/* Atomic charge / spin density heatmap legend */}
+        {hasDataset && atomOverlayColorMap && (() => {
+          const ov = resolveOverlayData(atomOverlayMode, atoms.length, atomicCharges, atomicSpins);
+          if (!ov) return null;
+          const grad = ov.isSpin
+            ? 'bg-gradient-to-r from-[#D97706] via-[#F1F5F9] to-[#0D9488]'
+            : 'bg-gradient-to-r from-[#DC2626] via-[#F1F5F9] to-[#2563EB]';
+          const title = ov.isSpin
+            ? `${t('pop.spinsShort')} (${ov.scheme})`
+            : `${t('pop.chargesShort')} (${ov.scheme})`;
+          return (
+            <div className="pointer-events-none absolute bottom-4 left-4 z-10 w-52 rounded-md border border-slate-200 bg-white/95 px-3 py-2 shadow-sm">
+              <div className="flex items-center justify-between text-[10px] font-medium text-slate-700 mb-1">
+                <span>{title}</span>
+                <span className="font-mono text-slate-400">e</span>
+              </div>
+              <div className={`h-2 w-full rounded-sm border border-slate-200 ${grad}`} />
+              <div className="mt-1 flex items-center justify-between font-mono text-[10px] tabular-nums text-slate-600">
+                <span>-{ov.maxAbs.toFixed(3)}</span>
+                <span>0</span>
+                <span>+{ov.maxAbs.toFixed(3)}</span>
+              </div>
+            </div>
+          );
+        })()}
 
         {/* Empty Canvas State (configurable startup mode or after clearing canvas) */}
         {!hasDataset && !contextLost && (

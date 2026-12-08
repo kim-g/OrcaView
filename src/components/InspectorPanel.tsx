@@ -19,6 +19,7 @@ import {
   Wrench,
 } from 'lucide-react';
 import {
+  AtomOverlayMode,
   DecimalSeparator,
   DipoleConvention,
   GridResolution,
@@ -43,10 +44,70 @@ import { HomoLumoDiagram } from './HomoLumoDiagram';
 import { OptConvergenceChart } from './OptConvergenceChart';
 import { FrequenciesTab } from './FrequenciesTab';
 import { UvVisTab } from './UvVisTab';
+import { PopulationsTab } from './PopulationsTab';
 import { localizeDemoName, localizePaletteName, useI18n } from '../i18n';
 import { ExportLangChip } from './LanguageSwitcher';
 
-export type InspectorTab = 'orbitals' | 'overview' | 'frequencies' | 'uvvis' | 'tools';
+export type InspectorTab =
+  | 'overview'
+  | 'orbitals'
+  | 'charges'
+  | 'spins'
+  | 'frequencies'
+  | 'uvvis'
+  | 'tools';
+
+export function hasAtomicPopulations(
+  dataset: MoleculeDataset | null,
+  kind: 'charges' | 'spins'
+): boolean {
+  if (!dataset || dataset.atoms.length === 0) return false;
+  const n = dataset.atoms.length;
+  const pop = kind === 'charges' ? dataset.atomicCharges : dataset.atomicSpins;
+  return Boolean(
+    (pop?.mulliken && pop.mulliken.length === n) ||
+      (pop?.loewdin && pop.loewdin.length === n)
+  );
+}
+
+/**
+ * Returns visible inspector tabs in fixed order:
+ * Overview first, Orbitals always visible, optional data-driven tabs
+ * (Charges, Spins, IR, UV-Vis) only when present, Tools always last.
+ */
+export function getVisibleInspectorTabIds(dataset: MoleculeDataset | null): InspectorTab[] {
+  const tabs: InspectorTab[] = ['overview', 'orbitals'];
+  if (hasAtomicPopulations(dataset, 'charges')) tabs.push('charges');
+  if (hasAtomicPopulations(dataset, 'spins')) tabs.push('spins');
+  if (dataset?.frequencies && dataset.frequencies.length > 0) tabs.push('frequencies');
+  if (dataset?.electronicTransitions && dataset.electronicTransitions.length > 0) {
+    tabs.push('uvvis');
+  }
+  tabs.push('tools');
+  return tabs;
+}
+
+/**
+ * Splits tabs into balanced horizontal rows:
+ * 1 row for 1..3 tabs, 2 balanced rows for 4..(maxPerRow*2),
+ * and 3+ balanced rows automatically as future tabs are added.
+ */
+export function splitTabsIntoRows<T>(items: T[], maxPerRow = 4): T[][] {
+  const n = items.length;
+  if (n === 0) return [];
+  const cap = Math.max(1, maxPerRow);
+  const rowCount = n <= 3 ? 1 : Math.max(2, Math.ceil(n / cap));
+  const rows: T[][] = [];
+  let offset = 0;
+  for (let r = 0; r < rowCount; r++) {
+    const remaining = n - offset;
+    const rowsLeft = rowCount - r;
+    const size = Math.ceil(remaining / rowsLeft);
+    rows.push(items.slice(offset, offset + size));
+    offset += size;
+  }
+  return rows;
+}
 
 interface InspectorPanelProps {
   dataset: MoleculeDataset | null;
@@ -123,6 +184,13 @@ interface InspectorPanelProps {
   onClearCanvas: () => void;
   onSaveAsDefaults: () => void;
   onCopyXyz: () => void;
+  // Atomic charges & spin populations
+  atomOverlayMode: AtomOverlayMode;
+  onAtomOverlayModeChange: (mode: AtomOverlayMode) => void;
+  atomOverlayColorMap: boolean;
+  onToggleAtomOverlayColorMap: () => void;
+  onExportChargesXlsx: () => Promise<void>;
+  onExportSpinsXlsx: () => Promise<void>;
 }
 
 const GRID_OPTIONS: GridResolution[] = [40, 56, 72, 96];
@@ -195,6 +263,12 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = (props) => {
     onClearCanvas,
     onSaveAsDefaults,
     onCopyXyz,
+    atomOverlayMode,
+    onAtomOverlayModeChange,
+    atomOverlayColorMap,
+    onToggleAtomOverlayColorMap,
+    onExportChargesXlsx,
+    onExportSpinsXlsx,
   } = props;
 
   const { t, locale } = useI18n();
@@ -247,40 +321,51 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = (props) => {
     }
   }
 
+  const visibleTabIds = getVisibleInspectorTabIds(dataset);
+  const tabMeta: Record<InspectorTab, { label: string; warn?: boolean }> = {
+    overview: { label: t('tab.overview') },
+    orbitals: { label: t('tab.orbitals') },
+    charges: { label: t('tab.charges') },
+    spins: { label: t('tab.spins') },
+    frequencies: { label: t('tab.ir'), warn: severeImagCount > 0 },
+    uvvis: { label: t('tab.uvvis') },
+    tools: { label: t('tab.tools') },
+  };
+  const tabRows = splitTabsIntoRows(
+    visibleTabIds.map((id) => ({ id, ...tabMeta[id] })),
+    4
+  );
+
   return (
     <aside className="w-[348px] shrink-0 h-full bg-white border-r border-slate-200 flex flex-col select-none">
-      {/* Segmented tab bar + collapse button */}
-      <div className="flex items-center justify-between gap-2 px-3 py-2.5 border-b border-slate-200 bg-[#F8FAFC]">
-        <div className="flex flex-1 items-center gap-0.5 p-0.5 bg-slate-200/70 rounded-md min-w-0">
-          {(
-            [
-              { id: 'orbitals', label: t('tab.orbitals') },
-              { id: 'overview', label: t('tab.overview') },
-              { id: 'frequencies', label: t('tab.ir'), warn: severeImagCount > 0 },
-              { id: 'uvvis', label: t('tab.uvvis') },
-              { id: 'tools', label: t('tab.tools') },
-            ] as { id: InspectorTab; label: string; warn?: boolean }[]
-          ).map((tabItem) => (
-            <button
-              key={tabItem.id}
-              type="button"
-              onClick={() => onTabChange(tabItem.id)}
-              className={`flex-1 min-w-0 px-1 py-1 text-[11px] font-medium rounded-[5px] transition-colors truncate whitespace-nowrap cursor-pointer ${
-                activeTab === tabItem.id
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              {tabItem.label}
-              {tabItem.warn && (
-                <span
-                  className="ml-0.5 text-rose-600 font-bold"
-                  title={t('freq.severeTitle', { count: severeImagCount })}
+      {/* Multi-row segmented tab bar (scales smoothly across 1, 2, 3+ rows) + collapse button */}
+      <div className="flex items-start justify-between gap-2 px-3 py-2 border-b border-slate-200 bg-[#F8FAFC]">
+        <div className="flex flex-1 flex-col gap-1 p-0.5 bg-slate-200/70 rounded-md min-w-0">
+          {tabRows.map((row, rowIdx) => (
+            <div key={rowIdx} className="flex items-center gap-0.5 min-w-0">
+              {row.map((tabItem) => (
+                <button
+                  key={tabItem.id}
+                  type="button"
+                  onClick={() => onTabChange(tabItem.id)}
+                  className={`flex-1 min-w-0 px-1.5 py-1 text-[11px] font-medium rounded-[5px] transition-colors truncate whitespace-nowrap cursor-pointer ${
+                    activeTab === tabItem.id
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
                 >
-                  !
-                </span>
-              )}
-            </button>
+                  {tabItem.label}
+                  {tabItem.warn && (
+                    <span
+                      className="ml-0.5 text-rose-600 font-bold"
+                      title={t('freq.severeTitle', { count: severeImagCount })}
+                    >
+                      !
+                    </span>
+                  )}
+                </button>
+              ))}
+            </div>
           ))}
         </div>
         <button
@@ -722,6 +807,20 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = (props) => {
                         </dd>
                       </div>
                     )}
+                    <div className="py-1.5 flex justify-between gap-2">
+                      <dt className="text-slate-500">{t('inspector.solvent')}</dt>
+                      <dd className="font-mono text-slate-800 text-right">
+                        {dataset.solventName || dataset.solvent || t('pop.gasPhase')}
+                      </dd>
+                    </div>
+                    {dataset.solvationModel && (
+                      <div className="py-1.5 flex justify-between gap-2">
+                        <dt className="text-slate-500">{t('inspector.solvationModel')}</dt>
+                        <dd className="font-mono text-slate-800 text-right">
+                          {dataset.solvationModel}
+                        </dd>
+                      </div>
+                    )}
                     {dataset.totalEnergyEh !== undefined && (
                       <div className="py-1.5 flex justify-between gap-2">
                         <dt className="text-slate-500">{t('inspector.totalEnergy')}</dt>
@@ -1052,6 +1151,32 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = (props) => {
             )}
 
             {/* TAB 3: FREQUENCIES & IR SPECTRUM */}
+            {activeTab === 'charges' && (
+              <PopulationsTab
+                kind="charges"
+                dataset={dataset}
+                atomOverlayMode={atomOverlayMode}
+                onAtomOverlayModeChange={onAtomOverlayModeChange}
+                atomOverlayColorMap={atomOverlayColorMap}
+                onToggleAtomOverlayColorMap={onToggleAtomOverlayColorMap}
+                selectedAtoms={selectedAtoms}
+                onExportXlsx={onExportChargesXlsx}
+              />
+            )}
+
+            {activeTab === 'spins' && (
+              <PopulationsTab
+                kind="spins"
+                dataset={dataset}
+                atomOverlayMode={atomOverlayMode}
+                onAtomOverlayModeChange={onAtomOverlayModeChange}
+                atomOverlayColorMap={atomOverlayColorMap}
+                onToggleAtomOverlayColorMap={onToggleAtomOverlayColorMap}
+                selectedAtoms={selectedAtoms}
+                onExportXlsx={onExportSpinsXlsx}
+              />
+            )}
+
             {activeTab === 'frequencies' && (
               <FrequenciesTab
                 dataset={dataset}

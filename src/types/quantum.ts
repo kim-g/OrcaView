@@ -159,6 +159,18 @@ export interface ElectronicTransition {
   contributions: OrbitalContribution[];
 }
 
+export interface AtomicPopulations {
+  mulliken?: number[];
+  loewdin?: number[];
+}
+
+export type AtomOverlayMode =
+  | 'none'
+  | 'charge-mulliken'
+  | 'charge-loewdin'
+  | 'spin-mulliken'
+  | 'spin-loewdin';
+
 export interface MoleculeDataset {
   id: string;
   name: string;
@@ -168,6 +180,9 @@ export interface MoleculeDataset {
   orcaVersion?: string;
   method?: string;
   basisName?: string;
+  solvent?: string;
+  solventName?: string;
+  solvationModel?: string;
   charge: number;
   multiplicity: number;
   isUnrestricted: boolean;
@@ -178,6 +193,8 @@ export interface MoleculeDataset {
   bonds: Bond[];
   optimizationSteps: OptimizationStep[];
   dipole?: DipoleMoment;
+  atomicCharges?: AtomicPopulations;
+  atomicSpins?: AtomicPopulations;
   orbitals: MolecularOrbital[];
   basisSet?: BasisSet;
   hasHessian?: boolean;
