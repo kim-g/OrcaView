@@ -29,6 +29,9 @@ import {
   OrbitalRenderMode,
   SecondaryEnergyUnit,
   SpinType,
+  UvVisBroadeningUnit,
+  UvVisXAxis,
+  UvVisYAxis,
   VolumetricGrid,
 } from '../types/quantum';
 import {
@@ -39,8 +42,9 @@ import {
 import { HomoLumoDiagram } from './HomoLumoDiagram';
 import { OptConvergenceChart } from './OptConvergenceChart';
 import { FrequenciesTab } from './FrequenciesTab';
+import { UvVisTab } from './UvVisTab';
 
-export type InspectorTab = 'orbitals' | 'overview' | 'frequencies' | 'tools';
+export type InspectorTab = 'orbitals' | 'overview' | 'frequencies' | 'uvvis' | 'tools';
 
 interface InspectorPanelProps {
   dataset: MoleculeDataset | null;
@@ -96,6 +100,16 @@ interface InspectorPanelProps {
   irFwhm: number;
   onIrFwhmChange: (v: number) => void;
   onOpenSpectrumModal: () => void;
+  // UV-Vis TD-DFT spectrum
+  uvVisBroadeningUnit: UvVisBroadeningUnit;
+  onUvVisBroadeningUnitChange: (u: UvVisBroadeningUnit) => void;
+  uvVisFwhmEv: number;
+  onUvVisFwhmEvChange: (v: number) => void;
+  uvVisFwhmNm: number;
+  onUvVisFwhmNmChange: (v: number) => void;
+  uvVisXAxis: UvVisXAxis;
+  uvVisYAxis: UvVisYAxis;
+  onOpenUvVisModal: () => void;
   onNotify: (msg: string, tone?: 'info' | 'success' | 'error') => void;
   // Measurement & tools
   measureMode: boolean;
@@ -160,6 +174,15 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = (props) => {
     irFwhm,
     onIrFwhmChange,
     onOpenSpectrumModal,
+    uvVisBroadeningUnit,
+    onUvVisBroadeningUnitChange,
+    uvVisFwhmEv,
+    onUvVisFwhmEvChange,
+    uvVisFwhmNm,
+    onUvVisFwhmNmChange,
+    uvVisXAxis,
+    uvVisYAxis,
+    onOpenUvVisModal,
     onNotify,
     measureMode,
     onToggleMeasureMode,
@@ -225,7 +248,8 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = (props) => {
             [
               { id: 'orbitals', label: 'Орбит.' },
               { id: 'overview', label: 'Обзор' },
-              { id: 'frequencies', label: 'Частоты', warn: severeImagCount > 0 },
+              { id: 'frequencies', label: 'ИК', warn: severeImagCount > 0 },
+              { id: 'uvvis', label: 'UV-Vis' },
               { id: 'tools', label: 'Инстр.' },
             ] as { id: InspectorTab; label: string; warn?: boolean }[]
           ).map((t) => (
@@ -233,7 +257,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = (props) => {
               key={t.id}
               type="button"
               onClick={() => onTabChange(t.id)}
-              className={`flex-1 px-1.5 py-1 text-[11.5px] font-medium rounded-[5px] transition-colors whitespace-nowrap cursor-pointer ${
+              className={`flex-1 px-1 py-1 text-[11px] font-medium rounded-[5px] transition-colors whitespace-nowrap cursor-pointer ${
                 activeTab === t.id
                   ? 'bg-white text-slate-900 shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
@@ -1022,7 +1046,26 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = (props) => {
               />
             )}
 
-            {/* TAB 4: TOOLS & COORDINATES */}
+            {/* TAB 4: UV-VIS (TD-DFT) */}
+            {activeTab === 'uvvis' && (
+              <UvVisTab
+                dataset={dataset}
+                decimalSeparator={decimalSeparator}
+                onDecimalSeparatorChange={onDecimalSeparatorChange}
+                broadeningUnit={uvVisBroadeningUnit}
+                onBroadeningUnitChange={onUvVisBroadeningUnitChange}
+                fwhmEv={uvVisFwhmEv}
+                onFwhmEvChange={onUvVisFwhmEvChange}
+                fwhmNm={uvVisFwhmNm}
+                onFwhmNmChange={onUvVisFwhmNmChange}
+                xAxis={uvVisXAxis}
+                yAxis={uvVisYAxis}
+                onOpenSpectrumModal={onOpenUvVisModal}
+                onNotify={onNotify}
+              />
+            )}
+
+            {/* TAB 5: TOOLS & COORDINATES */}
             {activeTab === 'tools' && (
               <div className="space-y-5">
                 {/* 3D Labels Zoom-Invariant Sizing */}

@@ -13,6 +13,9 @@ import {
   ScreenshotBackground,
   SecondaryEnergyUnit,
   StartupMode,
+  UvVisBroadeningUnit,
+  UvVisXAxis,
+  UvVisYAxis,
 } from '../types/quantum';
 import { getFactorySettings } from '../utils/settings';
 
@@ -590,6 +593,92 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     onChange={(e) => patch('irFwhm', Number.parseInt(e.target.value, 10))}
                     className="w-full mt-2"
                   />
+                </div>
+              </div>
+
+              <div className="space-y-3 pt-3 border-t border-slate-100">
+                <div className="text-xs font-semibold text-slate-800">
+                  Спектр UV-Vis (TD-DFT) по умолчанию
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                      Единицы FWHM
+                    </label>
+                    <select
+                      value={draft.uvVisBroadeningUnit}
+                      onChange={(e) =>
+                        patch('uvVisBroadeningUnit', e.target.value as UvVisBroadeningUnit)
+                      }
+                      className="w-full rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-800"
+                    >
+                      <option value="ev">эВ (энергия)</option>
+                      <option value="nm">нм (длина волны)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                      Ось X
+                    </label>
+                    <select
+                      value={draft.uvVisXAxis}
+                      onChange={(e) => patch('uvVisXAxis', e.target.value as UvVisXAxis)}
+                      className="w-full rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-800"
+                    >
+                      <option value="nm">Длина волны (нм)</option>
+                      <option value="ev">Энергия (эВ)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                      Шкала Y
+                    </label>
+                    <select
+                      value={draft.uvVisYAxis}
+                      onChange={(e) => patch('uvVisYAxis', e.target.value as UvVisYAxis)}
+                      className="w-full rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-800"
+                    >
+                      <option value="eps">ε, л/(моль·см)</option>
+                      <option value="fosc">f_osc</option>
+                      <option value="norm">Норм. (0…1)</option>
+                    </select>
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className="space-y-1">
+                    <div className="flex justify-between text-[11px] text-slate-600">
+                      <span>FWHM UV-Vis (эВ)</span>
+                      <span className="font-mono tabular-nums text-[#1D4ED8]">
+                        {draft.uvVisFwhmEv.toFixed(2)} эВ
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.05}
+                      max={1.5}
+                      step={0.01}
+                      value={draft.uvVisFwhmEv}
+                      onChange={(e) => patch('uvVisFwhmEv', Number.parseFloat(e.target.value))}
+                      className="w-full"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <div className="flex justify-between text-[11px] text-slate-600">
+                      <span>FWHM UV-Vis (нм)</span>
+                      <span className="font-mono tabular-nums text-[#1D4ED8]">
+                        {draft.uvVisFwhmNm} нм
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={2}
+                      max={100}
+                      step={1}
+                      value={draft.uvVisFwhmNm}
+                      onChange={(e) => patch('uvVisFwhmNm', Number.parseInt(e.target.value, 10))}
+                      className="w-full"
+                    />
+                  </div>
                 </div>
               </div>
             </div>

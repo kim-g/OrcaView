@@ -15,6 +15,9 @@ import {
   ScreenshotBackground,
   SecondaryEnergyUnit,
   SpinType,
+  UvVisBroadeningUnit,
+  UvVisXAxis,
+  UvVisYAxis,
   VolumetricGrid,
 } from './types/quantum';
 import { loadSettings, saveSettings } from './utils/settings';
@@ -49,6 +52,7 @@ import { SettingsModal } from './components/SettingsModal';
 import { GbwHelperModal } from './components/GbwHelperModal';
 import { CSharpExportModal } from './components/CSharpExportModal';
 import { IrSpectrumModal } from './components/IrSpectrumModal';
+import { UvVisSpectrumModal } from './components/UvVisSpectrumModal';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 
 interface ToastState {
@@ -91,6 +95,13 @@ export default function App() {
     savedSettings.decimalSeparator
   );
   const [irFwhm, setIrFwhm] = useState<number>(savedSettings.irFwhm);
+  const [uvVisBroadeningUnit, setUvVisBroadeningUnit] = useState<UvVisBroadeningUnit>(
+    savedSettings.uvVisBroadeningUnit
+  );
+  const [uvVisFwhmEv, setUvVisFwhmEv] = useState<number>(savedSettings.uvVisFwhmEv);
+  const [uvVisFwhmNm, setUvVisFwhmNm] = useState<number>(savedSettings.uvVisFwhmNm);
+  const [uvVisXAxis, setUvVisXAxis] = useState<UvVisXAxis>(savedSettings.uvVisXAxis);
+  const [uvVisYAxis, setUvVisYAxis] = useState<UvVisYAxis>(savedSettings.uvVisYAxis);
   const [secondaryEnergyUnit, setSecondaryEnergyUnit] = useState<SecondaryEnergyUnit>(
     savedSettings.secondaryEnergyUnit
   );
@@ -128,6 +139,7 @@ export default function App() {
   const [gbwInfo, setGbwInfo] = useState<GbwInspectionInfo | null>(null);
   const [csharpOpen, setCsharpOpen] = useState<boolean>(false);
   const [spectrumModalOpen, setSpectrumModalOpen] = useState<boolean>(false);
+  const [uvVisModalOpen, setUvVisModalOpen] = useState<boolean>(false);
   const [optPlaying, setOptPlaying] = useState<boolean>(false);
   const [optSpeed, setOptSpeed] = useState<1 | 2 | 4>(1);
   const [measureMode, setMeasureMode] = useState<boolean>(false);
@@ -194,6 +206,7 @@ export default function App() {
         setGbwModalOpen(false);
         setCsharpOpen(false);
         setSpectrumModalOpen(false);
+        setUvVisModalOpen(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -350,6 +363,11 @@ export default function App() {
     setGridCacheLimit(s.gridCacheLimit);
     setDecimalSeparator(s.decimalSeparator);
     setIrFwhm(s.irFwhm);
+    setUvVisBroadeningUnit(s.uvVisBroadeningUnit);
+    setUvVisFwhmEv(s.uvVisFwhmEv);
+    setUvVisFwhmNm(s.uvVisFwhmNm);
+    setUvVisXAxis(s.uvVisXAxis);
+    setUvVisYAxis(s.uvVisYAxis);
     setSecondaryEnergyUnit(s.secondaryEnergyUnit);
     setScreenshotBg(s.screenshotBg);
     setScreenshotScale(s.screenshotScale);
@@ -379,6 +397,11 @@ export default function App() {
       gridCacheLimit,
       decimalSeparator,
       irFwhm,
+      uvVisBroadeningUnit,
+      uvVisFwhmEv,
+      uvVisFwhmNm,
+      uvVisXAxis,
+      uvVisYAxis,
       secondaryEnergyUnit,
       screenshotBg,
       screenshotScale,
@@ -405,6 +428,11 @@ export default function App() {
       gridCacheLimit,
       decimalSeparator,
       irFwhm,
+      uvVisBroadeningUnit,
+      uvVisFwhmEv,
+      uvVisFwhmNm,
+      uvVisXAxis,
+      uvVisYAxis,
       secondaryEnergyUnit,
       screenshotBg,
       screenshotScale,
@@ -810,6 +838,15 @@ export default function App() {
             irFwhm={irFwhm}
             onIrFwhmChange={setIrFwhm}
             onOpenSpectrumModal={() => setSpectrumModalOpen(true)}
+            uvVisBroadeningUnit={uvVisBroadeningUnit}
+            onUvVisBroadeningUnitChange={setUvVisBroadeningUnit}
+            uvVisFwhmEv={uvVisFwhmEv}
+            onUvVisFwhmEvChange={setUvVisFwhmEv}
+            uvVisFwhmNm={uvVisFwhmNm}
+            onUvVisFwhmNmChange={setUvVisFwhmNm}
+            uvVisXAxis={uvVisXAxis}
+            uvVisYAxis={uvVisYAxis}
+            onOpenUvVisModal={() => setUvVisModalOpen(true)}
             onNotify={pushToast}
             measureMode={measureMode}
             onToggleMeasureMode={() => {
@@ -942,6 +979,28 @@ export default function App() {
           fwhm={irFwhm}
           onFwhmChange={setIrFwhm}
           onClose={() => setSpectrumModalOpen(false)}
+          onNotify={pushToast}
+        />
+      )}
+
+      {dataset && dataset.electronicTransitions && dataset.electronicTransitions.length > 0 && (
+        <UvVisSpectrumModal
+          open={uvVisModalOpen}
+          moleculeName={dataset.name}
+          formula={dataset.formula}
+          methodLabel={dataset.tdDftMethod ?? dataset.method}
+          transitions={dataset.electronicTransitions}
+          broadeningUnit={uvVisBroadeningUnit}
+          onBroadeningUnitChange={setUvVisBroadeningUnit}
+          fwhmEv={uvVisFwhmEv}
+          onFwhmEvChange={setUvVisFwhmEv}
+          fwhmNm={uvVisFwhmNm}
+          onFwhmNmChange={setUvVisFwhmNm}
+          xAxis={uvVisXAxis}
+          onXAxisChange={setUvVisXAxis}
+          yAxis={uvVisYAxis}
+          onYAxisChange={setUvVisYAxis}
+          onClose={() => setUvVisModalOpen(false)}
           onNotify={pushToast}
         />
       )}

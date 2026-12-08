@@ -5,12 +5,16 @@ import {
   BasisShell,
   BOHR_TO_ANGSTROM,
   DipoleMoment,
+  ElectronicTransition,
+  EV_NM_PRODUCT,
+  EV_TO_CM1,
   GaussianPrimitive,
   GbwInspectionInfo,
   HARTREE_TO_EV,
   MolecularOrbital,
   MoleculeDataset,
   OptimizationStep,
+  OrbitalContribution,
   SpinType,
   VibrationalMode,
   VolumetricGrid,
@@ -313,6 +317,14 @@ export function parseOrcaOut(text: string, fileName: string): MoleculeDataset {
   // Parse VIBRATIONAL FREQUENCIES and IR SPECTRUM (Freq / NumFreq Hessian)
   const { frequencies, hasHessian, freqMethod } = parseOrcaFrequenciesFromOut(lines);
 
+  // Parse TD-DFT / CIS UV-Vis ABSORPTION SPECTRUM and excited-state orbital contributions
+  const {
+    transitions: electronicTransitions,
+    hasTdDft,
+    tdDftMethod,
+    tdDftDipoleType,
+  } = parseOrcaTdDftFromOut(lines, orbitals, multiplicity, isUnrestricted);
+
   const baseName = fileName.replace(/\.(out|log|txt)$/i, '');
 
   return {
@@ -339,6 +351,10 @@ export function parseOrcaOut(text: string, fileName: string): MoleculeDataset {
     hasHessian,
     freqMethod,
     frequencies: frequencies.length > 0 ? frequencies : undefined,
+    hasTdDft,
+    tdDftMethod,
+    tdDftDipoleType,
+    electronicTransitions: electronicTransitions.length > 0 ? electronicTransitions : undefined,
     warnings,
   };
 }
@@ -449,6 +465,395 @@ function parseOrcaFrequenciesFromOut(lines: string[]): {
     frequencies,
     hasHessian: frequencies.length > 0 || lastVibStart !== -1 || lastIrStart !== -1,
     freqMethod: frequencies.length > 0 ? freqMethod ?? 'freq' : freqMethod,
+  };
+}
+
+function spinSymbolFromMult(mult: number): string {
+  switch (mult) {
+    case 1:
+      return 'S';
+    case 2:
+      return 'D';
+    case 3:
+      return 'T';
+    case 4:
+      return 'Q';
+    default:
+      return `M${mult}`;
+  }
+}
+
+function spinNameRuFromMult(mult: number): string {
+  switch (mult) {
+    case 1:
+      return 'Синглет';
+    case 2:
+      return 'Дублет';
+    case 3:
+      return 'Триплет';
+    case 4:
+      return 'Квартет';
+    default:
+      return `2S+1=${mult}`;
+  }
+}
+
+function parseOrcaStateToken(
+  token: string,
+  fallbackMult: number
+): { stateNum: number; mult: number } {
+  // ORCA 6 style: "0-1A", "1-1A1g", "2-3B2u", "1-1A'"
+  const m6 = token.match(/^(\d+)-(\d+)[A-Za-z'"()0-9]*$/);
+  if (m6) {
+    return {
+      stateNum: Number.parseInt(m6[1], 10),
+      mult: Number.parseInt(m6[2], 10),
+    };
+  }
+  const mSimple = token.match(/^(\d+)$/);
+  if (mSimple) {
+    return {
+      stateNum: Number.parseInt(mSimple[1], 10),
+      mult: fallbackMult,
+    };
+  }
+  return { stateNum: 0, mult: fallbackMult };
+}
+
+function buildOrbitalLabel(
+  moIndex: number,
+  spin: SpinType,
+  homoIdx: number | null,
+  lumoIdx: number | null,
+  isUnrestricted: boolean,
+  compact: boolean
+): string {
+  const spinSuffix = isUnrestricted ? (spin === 'beta' ? 'β' : 'α') : '';
+  if (homoIdx !== null && moIndex <= homoIdx) {
+    const diff = homoIdx - moIndex;
+    const base = compact ? 'H' : 'HOMO';
+    return diff === 0 ? `${base}${spinSuffix}` : `${base}-${diff}${spinSuffix}`;
+  }
+  if (lumoIdx !== null && moIndex >= lumoIdx) {
+    const diff = moIndex - lumoIdx;
+    const base = compact ? 'L' : 'LUMO';
+    return diff === 0 ? `${base}${spinSuffix}` : `${base}+${diff}${spinSuffix}`;
+  }
+  return `${moIndex}${spin === 'beta' ? 'b' : 'a'}`;
+}
+
+/**
+ * Parses TD-DFT / TDA / CIS electronic absorption spectra and excited-state orbital
+ * contributions from ORCA 6.0+ (OPS format) and ORCA 5 .out files.
+ */
+function parseOrcaTdDftFromOut(
+  lines: string[],
+  orbitals: MolecularOrbital[],
+  groundMultiplicity: number,
+  isUnrestricted: boolean
+): {
+  transitions: ElectronicTransition[];
+  hasTdDft: boolean;
+  tdDftMethod?: string;
+  tdDftDipoleType?: 'electric' | 'velocity';
+} {
+  // Determine HOMO/LUMO indices per spin for readable frontier labels
+  const findFrontier = (spin: SpinType) => {
+    const list = orbitals.filter((o) => o.spin === spin).sort((a, b) => a.index - b.index);
+    let homo: number | null = null;
+    let lumo: number | null = null;
+    for (const o of list) {
+      if (o.occupancy > 0.01) {
+        homo = o.index;
+      } else if (lumo === null) {
+        lumo = o.index;
+      }
+    }
+    return { homo, lumo };
+  };
+  const alphaFrontier = findFrontier('alpha');
+  const betaFrontier = findFrontier('beta');
+
+  // Locate the LAST electric and velocity absorption spectrum blocks (handles excited-state Opt)
+  let lastElectricStart = -1;
+  let lastVelocityStart = -1;
+  let tdDftMethod: string | undefined;
+
+  // Also locate the last TD-DFT EXCITED STATES blocks per spin manifold
+  const stateBlockStarts: { line: number; defaultMult: number; heading: string }[] = [];
+
+  for (let i = 0; i < lines.length; i++) {
+    const t = lines[i].trim();
+    if (/^ABSORPTION SPECTRUM VIA TRANSITION ELECTRIC DIPOLE MOMENTS$/i.test(t)) {
+      lastElectricStart = i;
+    } else if (/^ABSORPTION SPECTRUM VIA TRANSITION VELOCITY DIPOLE MOMENTS$/i.test(t)) {
+      lastVelocityStart = i;
+    } else if (/^(?:TD-DFT\/TDA|TD-DFT|CIS|sTD-DFT|sTDA)\s+EXCITED STATES/i.test(t)) {
+      const mMethod = t.match(/^(TD-DFT\/TDA|TD-DFT|CIS|sTD-DFT|sTDA)/i);
+      if (mMethod) tdDftMethod = mMethod[1].toUpperCase();
+      const isTriplet = /\(TRIPLETS?\)/i.test(t);
+      const isSinglet = /\(SINGLETS?\)/i.test(t);
+      const defaultMult = isTriplet ? 3 : isSinglet ? 1 : groundMultiplicity;
+      stateBlockStarts.push({ line: i, defaultMult, heading: t });
+    }
+  }
+
+  // Keep only the latest cycle's state blocks (one per defaultMult)
+  const latestBlockByMult = new Map<number, { line: number; defaultMult: number }>();
+  for (const blk of stateBlockStarts) {
+    latestBlockByMult.set(blk.defaultMult, blk);
+  }
+
+  interface ParsedStateBlock {
+    stateNum: number;
+    mult: number;
+    energyEv: number;
+    energyCm1: number;
+    wavelengthNm: number;
+    contributions: OrbitalContribution[];
+  }
+
+  const parsedStates: ParsedStateBlock[] = [];
+
+  for (const blk of latestBlockByMult.values()) {
+    let cur: ParsedStateBlock | null = null;
+    for (let i = blk.line + 1; i < lines.length; i++) {
+      const t = lines[i].trim();
+      if (
+        cur &&
+        (t.startsWith('ABSORPTION SPECTRUM') ||
+          t.startsWith('CD SPECTRUM') ||
+          t.startsWith('ORCA ') ||
+          /^(?:TD-DFT\/TDA|TD-DFT|CIS|sTD-DFT|sTDA)\s+EXCITED STATES/i.test(t) ||
+          t.startsWith('THE TOTAL RUN TIME') ||
+          t.startsWith('Total Energy after'))
+      ) {
+        break;
+      }
+
+      const sm = t.match(
+        /^STATE\s+(\d+):\s+E=\s*(-?\d+\.\d+)\s+au\s+(-?\d+\.\d+)\s+eV\s+(-?\d+\.\d+)\s+cm\*\*-1(.*)$/i
+      );
+      if (sm) {
+        if (cur) parsedStates.push(cur);
+        const stateNum = Number.parseInt(sm[1], 10);
+        const energyEv = Number.parseFloat(sm[3]);
+        const energyCm1 = Number.parseFloat(sm[4]);
+        const rest = sm[5] ?? '';
+        const multMatch = rest.match(/Mult\s+(\d+)/i);
+        const mult = multMatch ? Number.parseInt(multMatch[1], 10) : blk.defaultMult;
+        const wavelengthNm = energyEv > 0 ? EV_NM_PRODUCT / energyEv : 0;
+        cur = {
+          stateNum,
+          mult,
+          energyEv,
+          energyCm1,
+          wavelengthNm,
+          contributions: [],
+        };
+        continue;
+      }
+
+      if (cur) {
+        // Match: "7a ->  8a  :   0.961234 (c= -0.98042512)"
+        const cm = t.match(
+          /^(\d+)([ab])\s*->\s*(\d+)([ab])\s*:\s*(\d+\.\d+(?:[eEdD][+-]?\d+)?)/i
+        );
+        if (cm) {
+          const fromIdx = Number.parseInt(cm[1], 10);
+          const fromSpin: SpinType = cm[2].toLowerCase() === 'b' ? 'beta' : 'alpha';
+          const toIdx = Number.parseInt(cm[3], 10);
+          const toSpin: SpinType = cm[4].toLowerCase() === 'b' ? 'beta' : 'alpha';
+          const weight = parseFortranFloat(cm[5]);
+          if (weight >= 0.01) {
+            const fFrom = fromSpin === 'beta' ? betaFrontier : alphaFrontier;
+            const fTo = toSpin === 'beta' ? betaFrontier : alphaFrontier;
+            const fullFrom = buildOrbitalLabel(fromIdx, fromSpin, fFrom.homo, fFrom.lumo, isUnrestricted, false);
+            const fullTo = buildOrbitalLabel(toIdx, toSpin, fTo.homo, fTo.lumo, isUnrestricted, false);
+            const shortFrom = buildOrbitalLabel(fromIdx, fromSpin, fFrom.homo, fFrom.lumo, isUnrestricted, true);
+            const shortTo = buildOrbitalLabel(toIdx, toSpin, fTo.homo, fTo.lumo, isUnrestricted, true);
+            cur.contributions.push({
+              fromIndex: fromIdx,
+              toIndex: toIdx,
+              spin: fromSpin,
+              weight,
+              label: `${fullFrom}→${fullTo}`,
+              shortLabel: `${shortFrom}→${shortTo}`,
+              rawLabel: `${fromIdx}${cm[2].toLowerCase()}→${toIdx}${cm[4].toLowerCase()}`,
+            });
+          }
+        }
+      }
+    }
+    if (cur) parsedStates.push(cur);
+  }
+
+  for (const st of parsedStates) {
+    st.contributions.sort((a, b) => b.weight - a.weight);
+  }
+
+  const spectrumStart = lastElectricStart !== -1 ? lastElectricStart : lastVelocityStart;
+  const tdDftDipoleType: 'electric' | 'velocity' | undefined =
+    lastElectricStart !== -1 ? 'electric' : lastVelocityStart !== -1 ? 'velocity' : undefined;
+
+  const transitions: ElectronicTransition[] = [];
+  const matchedStateKeys = new Set<string>();
+
+  const attachContributions = (
+    stateNum: number,
+    mult: number,
+    energyEv: number
+  ): OrbitalContribution[] => {
+    const exact = parsedStates.find((s) => s.mult === mult && s.stateNum === stateNum);
+    if (exact) {
+      matchedStateKeys.add(`${exact.mult}:${exact.stateNum}`);
+      return exact.contributions;
+    }
+    // Fallback match by closest energy within 0.015 eV
+    let best: ParsedStateBlock | null = null;
+    let bestDiff = 0.015;
+    for (const s of parsedStates) {
+      const diff = Math.abs(s.energyEv - energyEv);
+      if (diff < bestDiff) {
+        bestDiff = diff;
+        best = s;
+      }
+    }
+    if (best) {
+      matchedStateKeys.add(`${best.mult}:${best.stateNum}`);
+      return best.contributions;
+    }
+    return [];
+  };
+
+  if (spectrumStart !== -1) {
+    let started = false;
+    for (let i = spectrumStart + 1; i < lines.length; i++) {
+      const t = lines[i].trim();
+      if (!t) {
+        if (started) break;
+        continue;
+      }
+      if (started && (t.startsWith('---') || t.startsWith('ABSORPTION') || t.startsWith('CD '))) {
+        break;
+      }
+
+      // ORCA 6 OPS format: "0-1A  ->  1-1A   3.960   31941.2   313.1   0.000214   0.00210   0.0  0.0  0.045"
+      const m6 = t.match(
+        /^(\d+(?:-\d+[A-Za-z0-9'"()]+)?)\s*->\s*(\d+(?:-\d+[A-Za-z0-9'"()]+)?)\s+(-?\d+\.\d+)\s+(-?\d+\.\d+)\s+(-?\d+\.\d+)\s+(spin\s+forbidden|-?\d+\.\d+(?:[eEdD][+-]?\d+)?)(?:\s+(-?\d+\.\d+(?:[eEdD][+-]?\d+)?))?(?:\s+(-?\d+\.\d+)\s+(-?\d+\.\d+)\s+(-?\d+\.\d+))?/i
+      );
+      if (m6) {
+        started = true;
+        const fromTok = parseOrcaStateToken(m6[1], groundMultiplicity);
+        const toTok = parseOrcaStateToken(m6[2], groundMultiplicity);
+        const energyEv = Number.parseFloat(m6[3]);
+        const energyCm1 = Number.parseFloat(m6[4]);
+        const wavelengthNm = Number.parseFloat(m6[5]);
+        const isForbidden = /spin/i.test(m6[6]);
+        const fOsc = isForbidden ? 0 : Math.max(0, parseFortranFloat(m6[6]));
+        const dSquared = isForbidden || !m6[7] ? 0 : parseFortranFloat(m6[7]);
+        const dipoleComponents: [number, number, number] | undefined =
+          m6[8] && m6[9] && m6[10]
+            ? [Number.parseFloat(m6[8]), Number.parseFloat(m6[9]), Number.parseFloat(m6[10])]
+            : undefined;
+
+        if (wavelengthNm <= 0 || energyEv <= 0) continue;
+
+        const fromSym = spinSymbolFromMult(fromTok.mult);
+        const toSym = spinSymbolFromMult(toTok.mult);
+        const label = `${fromSym}${fromTok.stateNum}→${toSym}${toTok.stateNum}`;
+        const rawTransition = `${m6[1]} -> ${m6[2]}`;
+        const contributions =
+          fromTok.stateNum === 0
+            ? attachContributions(toTok.stateNum, toTok.mult, energyEv)
+            : [];
+
+        transitions.push({
+          index: transitions.length + 1,
+          stateNumber: toTok.stateNum,
+          label,
+          rawTransition,
+          multiplicity: toTok.mult,
+          spinLabel: spinNameRuFromMult(toTok.mult),
+          energyEv,
+          energyCm1,
+          wavelengthNm,
+          fOsc,
+          dSquared,
+          dipoleComponents,
+          contributions,
+        });
+        continue;
+      }
+
+      // ORCA 5 format: "1   31941.2   313.1   0.000214567   0.00210   0.00000   0.00000   0.04582"
+      const m5 = t.match(
+        /^(\d+)\s+(-?\d+\.\d+)\s+(-?\d+\.\d+)\s+(-?\d+\.\d+(?:[eEdD][+-]?\d+)?)\s+(-?\d+\.\d+(?:[eEdD][+-]?\d+)?)(?:\s+(-?\d+\.\d+)\s+(-?\d+\.\d+)\s+(-?\d+\.\d+))?$/
+      );
+      if (m5) {
+        started = true;
+        const stateNum = Number.parseInt(m5[1], 10);
+        const energyCm1 = Number.parseFloat(m5[2]);
+        const wavelengthNm = Number.parseFloat(m5[3]);
+        const fOsc = Math.max(0, parseFortranFloat(m5[4]));
+        const dSquared = parseFortranFloat(m5[5]);
+        const energyEv = energyCm1 / EV_TO_CM1;
+        const dipoleComponents: [number, number, number] | undefined =
+          m5[6] && m5[7] && m5[8]
+            ? [Number.parseFloat(m5[6]), Number.parseFloat(m5[7]), Number.parseFloat(m5[8])]
+            : undefined;
+
+        if (wavelengthNm <= 0 || energyEv <= 0) continue;
+
+        const sym = spinSymbolFromMult(groundMultiplicity);
+        const contributions = attachContributions(stateNum, groundMultiplicity, energyEv);
+
+        transitions.push({
+          index: transitions.length + 1,
+          stateNumber: stateNum,
+          label: `${sym}0→${sym}${stateNum}`,
+          rawTransition: `0 -> ${stateNum}`,
+          multiplicity: groundMultiplicity,
+          spinLabel: spinNameRuFromMult(groundMultiplicity),
+          energyEv,
+          energyCm1,
+          wavelengthNm,
+          fOsc,
+          dSquared,
+          dipoleComponents,
+          contributions,
+        });
+      }
+    }
+  }
+
+  // Append any unmatched states from STATE blocks (e.g. spin-forbidden triplets with f_osc = 0)
+  for (const st of parsedStates) {
+    const key = `${st.mult}:${st.stateNum}`;
+    if (matchedStateKeys.has(key) || st.energyEv <= 0) continue;
+    const fromSym = spinSymbolFromMult(groundMultiplicity);
+    const toSym = spinSymbolFromMult(st.mult);
+    transitions.push({
+      index: transitions.length + 1,
+      stateNumber: st.stateNum,
+      label: `${fromSym}0→${toSym}${st.stateNum}`,
+      rawTransition: `0-${groundMultiplicity}A -> ${st.stateNum}-${st.mult}A`,
+      multiplicity: st.mult,
+      spinLabel: spinNameRuFromMult(st.mult),
+      energyEv: st.energyEv,
+      energyCm1: st.energyCm1,
+      wavelengthNm: st.wavelengthNm,
+      fOsc: 0,
+      dSquared: 0,
+      contributions: st.contributions,
+    });
+  }
+
+  return {
+    transitions,
+    hasTdDft: transitions.length > 0 || spectrumStart !== -1,
+    tdDftMethod: tdDftMethod ?? (transitions.length > 0 ? 'TD-DFT' : undefined),
+    tdDftDipoleType,
   };
 }
 
