@@ -1,4 +1,4 @@
-import JSZip from 'jszip';
+import writeXlsxFile, { type Cell, type Row } from 'write-excel-file/browser';
 import {
   Atom,
   Bond,
@@ -201,33 +201,16 @@ function stripIllegalXmlChars(s: string): string {
   return s.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g, '');
 }
 
-function escapeXml(s: string): string {
-  return stripIllegalXmlChars(s)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&apos;');
-}
-
-function colLetter(idx: number): string {
-  let n = idx + 1;
-  let out = '';
-  while (n > 0) {
-    const rem = (n - 1) % 26;
-    out = String.fromCharCode(65 + rem) + out;
-    n = Math.floor((n - 1) / 26);
-  }
-  return out;
-}
-
-function formatXlsxNumeric(value: number, decimals: number): string | null {
+function safeXlsxNumber(value: number, decimals: number): number | null {
   if (!Number.isFinite(value)) return null;
   const rounded = Number(value.toFixed(decimals));
   if (!Number.isFinite(rounded)) return null;
-  if (rounded === 0) return '0';
-  if (decimals <= 0) return String(Math.round(rounded));
-  return rounded.toFixed(decimals).replace(/(\.\d*?[1-9])0+$/, '$1').replace(/\.0+$/, '');
+  return rounded === 0 ? 0 : rounded;
+}
+
+function numberFormatForDecimals(decimals: number): string {
+  if (decimals <= 0) return '0';
+  return `0.${'0'.repeat(decimals)}`;
 }
 
 type XlsxCellInput =
@@ -236,186 +219,96 @@ type XlsxCellInput =
   | { kind: 'empty'; style?: number };
 
 /**
- * Builds a strict ECMA-376 OOXML Excel workbook (.xlsx) using JSZip with a proper
- * sharedStrings.xml table, dimension/sheetViews elements, and finite-number guards
- * so Microsoft Excel opens the file cleanly without recovery warnings.
+ * Generates a standards-compliant Excel workbook (.xlsx) via `write-excel-file/browser`.
+ * Uses battle-tested OOXML generation so Microsoft Excel opens the file with zero recovery warnings.
  */
 async function buildSimpleXlsxBlob(options: {
   sheetName: string;
   colWidths: number[];
   rows: XlsxCellInput[][];
-  highlightFontRgb: string;
-  highlightFillRgb: string;
+  highlightFontHex: string;
+  highlightFillHex: string;
 }): Promise<Blob> {
-  const { sheetName, colWidths, rows, highlightFontRgb, highlightFillRgb } = options;
-  const zip = new JSZip();
+  const { sheetName, colWidths, rows, highlightFontHex, highlightFillHex } = options;
 
-  const safeSheetName = stripIllegalXmlChars(sheetName)
-    .replace(/[:\\/?*[\]]+/g, ' ')
-    .trim()
-    .slice(0, 31) || 'Sheet1';
+  const safeSheetName =
+    stripIllegalXmlChars(sheetName)
+      .replace(/[:\\/?*[\]]+/g, ' ')
+      .trim()
+      .slice(0, 31) || 'Sheet1';
 
-  // Deduplicated shared strings table (t="s")
-  const sharedStrings: string[] = [];
-  const sharedMap = new Map<string, number>();
-  let totalStringRefs = 0;
-
-  const internString = (raw: string): number => {
-    const cleaned = stripIllegalXmlChars(String(raw ?? '')).slice(0, 32767);
-    totalStringRefs++;
-    const existing = sharedMap.get(cleaned);
-    if (existing !== undefined) return existing;
-    const idx = sharedStrings.length;
-    sharedStrings.push(cleaned);
-    sharedMap.set(cleaned, idx);
-    return idx;
+  const styleProps = (st: number | undefined) => {
+    switch (st) {
+      case 1:
+        return {
+          fontWeight: 'bold' as const,
+          fontSize: 12,
+          textColor: '#0F172A',
+        };
+      case 2:
+        return {
+          fontWeight: 'bold' as const,
+          fontSize: 10,
+          textColor: '#0F172A',
+          backgroundColor: '#F1F5F9',
+          bottomBorderStyle: 'thin' as const,
+          bottomBorderColor: '#CBD5E1',
+        };
+      case 3:
+        return {
+          fontWeight: 'bold' as const,
+          fontSize: 10,
+          textColor: highlightFontHex,
+          backgroundColor: highlightFillHex,
+        };
+      default:
+        return {
+          fontSize: 10,
+          textColor: '#0F172A',
+        };
+    }
   };
 
-  const rowsXml: string[] = [];
-  let maxColIdx = Math.max(0, colWidths.length - 1);
-
-  for (let r = 0; r < rows.length; r++) {
-    const rowCells = rows[r];
-    if (!rowCells || rowCells.length === 0) continue;
-    const rNum = r + 1;
-    const cellParts: string[] = [];
-
-    for (let c = 0; c < rowCells.length; c++) {
-      const cell = rowCells[c];
-      if (c > maxColIdx) maxColIdx = c;
-      const ref = `${colLetter(c)}${rNum}`;
-      const st = cell.style ?? 0;
-
+  const sheetData: Row[] = rows.map((rowCells) => {
+    if (!rowCells || rowCells.length === 0) return [null];
+    return rowCells.map((cell): Cell => {
+      const props = styleProps(cell.style);
       if (cell.kind === 'text') {
-        const sIdx = internString(cell.value);
-        cellParts.push(`<c r="${ref}" s="${st}" t="s"><v>${sIdx}</v></c>`);
-      } else if (cell.kind === 'num') {
-        const formatted = formatXlsxNumeric(cell.value, cell.decimals ?? 4);
-        if (formatted !== null) {
-          cellParts.push(`<c r="${ref}" s="${st}" t="n"><v>${formatted}</v></c>`);
-        } else if (st !== 0) {
-          cellParts.push(`<c r="${ref}" s="${st}"/>`);
-        }
-      } else if (st !== 0) {
-        cellParts.push(`<c r="${ref}" s="${st}"/>`);
+        const cleaned = stripIllegalXmlChars(String(cell.value ?? '')).slice(0, 32767);
+        return {
+          type: String,
+          value: cleaned,
+          ...props,
+        };
       }
-    }
-
-    if (cellParts.length > 0) {
-      rowsXml.push(`<row r="${rNum}">${cellParts.join('')}</row>`);
-    }
-  }
-
-  const maxRowNum = Math.max(1, rows.length);
-  const dimensionRef = `A1:${colLetter(maxColIdx)}${maxRowNum}`;
-
-  const colsXml = colWidths
-    .map(
-      (w, idx) =>
-        `<col min="${idx + 1}" max="${idx + 1}" width="${w}" customWidth="1"/>`
-    )
-    .join('\n    ');
-
-  const sheetXml =
-    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n` +
-    `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">` +
-    `<dimension ref="${dimensionRef}"/>` +
-    `<sheetViews><sheetView tabSelected="1" workbookViewId="0"/></sheetViews>` +
-    `<sheetFormatPr defaultRowHeight="15"/>` +
-    `<cols>${colsXml}</cols>` +
-    `<sheetData>${rowsXml.join('')}</sheetData>` +
-    `</worksheet>`;
-
-  const siXml = sharedStrings
-    .map((str) => {
-      const needsPreserve = /^\s|\s$|\n|\r|\t/.test(str);
-      const spaceAttr = needsPreserve ? ' xml:space="preserve"' : '';
-      return `<si><t${spaceAttr}>${escapeXml(str)}</t></si>`;
-    })
-    .join('');
-
-  const sharedStringsXml =
-    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n` +
-    `<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="${totalStringRefs}" uniqueCount="${sharedStrings.length}">` +
-    siXml +
-    `</sst>`;
-
-  const stylesXml =
-    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n` +
-    `<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">` +
-    `<fonts count="4">` +
-    `<font><sz val="10"/><name val="Calibri"/><color rgb="FF0F172A"/></font>` +
-    `<font><b/><sz val="12"/><name val="Calibri"/><color rgb="FF0F172A"/></font>` +
-    `<font><b/><sz val="10"/><name val="Calibri"/><color rgb="FF0F172A"/></font>` +
-    `<font><b/><sz val="10"/><name val="Calibri"/><color rgb="${highlightFontRgb}"/></font>` +
-    `</fonts>` +
-    `<fills count="4">` +
-    `<fill><patternFill patternType="none"/></fill>` +
-    `<fill><patternFill patternType="gray125"/></fill>` +
-    `<fill><patternFill patternType="solid"><fgColor rgb="FFF1F5F9"/></patternFill></fill>` +
-    `<fill><patternFill patternType="solid"><fgColor rgb="${highlightFillRgb}"/></patternFill></fill>` +
-    `</fills>` +
-    `<borders count="2">` +
-    `<border><left/><right/><top/><bottom/><diagonal/></border>` +
-    `<border><left/><right/><top/><bottom style="thin"><color rgb="FFCBD5E1"/></bottom><diagonal/></border>` +
-    `</borders>` +
-    `<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>` +
-    `<cellXfs count="4">` +
-    `<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>` +
-    `<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/>` +
-    `<xf numFmtId="0" fontId="2" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1"/>` +
-    `<xf numFmtId="0" fontId="3" fillId="3" borderId="0" xfId="0" applyFont="1" applyFill="1"/>` +
-    `</cellXfs>` +
-    `<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>` +
-    `</styleSheet>`;
-
-  zip.file(
-    '[Content_Types].xml',
-    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n` +
-      `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">` +
-      `<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>` +
-      `<Default Extension="xml" ContentType="application/xml"/>` +
-      `<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>` +
-      `<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>` +
-      `<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.styles+xml"/>` +
-      `<Override PartName="/xl/sharedStrings.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/>` +
-      `</Types>`
-  );
-
-  zip.folder('_rels')!.file(
-    '.rels',
-    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n` +
-      `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
-      `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>` +
-      `</Relationships>`
-  );
-
-  const xl = zip.folder('xl')!;
-  xl.file(
-    'workbook.xml',
-    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n` +
-      `<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">` +
-      `<sheets><sheet name="${escapeXml(safeSheetName)}" sheetId="1" r:id="rId1"/></sheets>` +
-      `</workbook>`
-  );
-  xl.folder('_rels')!.file(
-    'workbook.xml.rels',
-    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n` +
-      `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
-      `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>` +
-      `<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>` +
-      `<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings" Target="sharedStrings.xml"/>` +
-      `</Relationships>`
-  );
-  xl.file('styles.xml', stylesXml);
-  xl.file('sharedStrings.xml', sharedStringsXml);
-  xl.folder('worksheets')!.file('sheet1.xml', sheetXml);
-
-  return zip.generateAsync({
-    type: 'blob',
-    mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-    compression: 'DEFLATE',
+      if (cell.kind === 'num') {
+        const decimals = cell.decimals ?? 4;
+        const num = safeXlsxNumber(cell.value, decimals);
+        if (num === null) {
+          return cell.style ? { type: String, value: '', ...props } : null;
+        }
+        return {
+          type: Number,
+          value: num,
+          format: numberFormatForDecimals(decimals),
+          ...props,
+        };
+      }
+      return cell.style ? { type: String, value: '', ...props } : null;
+    });
   });
+
+  return writeXlsxFile(
+    sheetData,
+    {
+      sheet: safeSheetName,
+      columns: colWidths.map((width) => ({ width })),
+    },
+    {
+      fontFamily: 'Calibri',
+      fontSize: 10,
+    }
+  ).toBlob();
 }
 
 /**
@@ -470,8 +363,8 @@ export async function generateFrequenciesXlsxBlob(
     sheetName: 'Frequencies',
     colWidths: [9, 17, 16, 18, 14, 18],
     rows,
-    highlightFontRgb: 'FF991B1B',
-    highlightFillRgb: 'FFFEF2F2',
+    highlightFontHex: '#991B1B',
+    highlightFillHex: '#FEF2F2',
   });
 }
 
@@ -670,7 +563,7 @@ export async function generateTransitionsXlsxBlob(
     sheetName: 'UV-Vis Transitions',
     colWidths: [6, 11, 18, 11, 11, 12, 11, 12, 12, 10, 10, 10, 44],
     rows,
-    highlightFontRgb: 'FF1E3A8A',
-    highlightFillRgb: 'FFEFF6FF',
+    highlightFontHex: '#1E3A8A',
+    highlightFillHex: '#EFF6FF',
   });
 }
