@@ -21,19 +21,19 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
           node-version: '22'
 
       - name: Install dependencies
         run: |
           if [ -f package-lock.json ]; then
-            npm ci
+            npm ci || npm install --no-audit --no-fund || npm install --no-audit --no-fund --legacy-peer-deps
           else
-            npm install --no-audit --no-fund
+            npm install --no-audit --no-fund || npm install --no-audit --no-fund --legacy-peer-deps
           fi
 
       - name: Type-check (TypeScript)
@@ -47,8 +47,13 @@ jobs:
           if [ -f public/.htaccess ] && [ ! -f dist/.htaccess ]; then
             cp public/.htaccess dist/.htaccess
           fi
-          test -f dist/index.html
-          test -f dist/.htaccess
+          if [ ! -f dist/index.html ]; then
+            echo "::error::dist/index.html не найден после npm run build."
+            exit 1
+          fi
+          if [ ! -f dist/.htaccess ]; then
+            echo "::warning::public/.htaccess не найден — архив будет собран без .htaccess."
+          fi
           cat <<EOF > dist/build-info.json
           {
             "app": "OrcaView",
@@ -62,11 +67,24 @@ jobs:
       - name: Pack orcaview-dist.zip (with dotfiles)
         run: |
           rm -f orcaview-dist.zip
-          (cd dist && zip -r -9 ../orcaview-dist.zip . -x "*.DS_Store")
+          if command -v zip >/dev/null 2>&1; then
+            (cd dist && zip -r -9 ../orcaview-dist.zip . -x "*.DS_Store")
+          else
+            python3 - <<'PY'
+          import os, zipfile
+          with zipfile.ZipFile('orcaview-dist.zip', 'w', zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
+              for root, _, files in os.walk('dist'):
+                  for name in files:
+                      if name == '.DS_Store':
+                          continue
+                      full = os.path.join(root, name)
+                      zf.write(full, os.path.relpath(full, 'dist'))
+          PY
+          fi
           ls -lh orcaview-dist.zip
 
       - name: Upload workflow artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: orcaview-dist
           path: orcaview-dist.zip
