@@ -159,6 +159,21 @@ interface UvVisSpectrumModalProps {
   onNotify: (msg: string, tone?: 'info' | 'success' | 'error') => void;
 }
 
+interface CurveMaximum {
+  x: number;
+  y: number;
+}
+
+interface PlacedCurveMax {
+  peak: CurveMaximum;
+  px: number;
+  anchorY: number;
+  boxY: number;
+  text: string;
+  width: number;
+  height: number;
+}
+
 interface PlacedLabel {
   tr: ElectronicTransition;
   px: number;
@@ -167,6 +182,63 @@ interface PlacedLabel {
   lines: string[];
   width: number;
   height: number;
+}
+
+/**
+ * Finds local maxima of the summed Gaussian envelope curve with 3-point parabolic
+ * sub-grid interpolation so overlapping transitions report accurate composite λ_max / E_max.
+ */
+function findCurveLocalMaxima(
+  xs: number[],
+  ys: number[],
+  maxY: number,
+  minRelHeight = 0.02
+): CurveMaximum[] {
+  const n = ys.length;
+  if (n < 3 || maxY <= 0) return [];
+  const threshold = maxY * minRelHeight;
+  const raw: CurveMaximum[] = [];
+
+  let i = 1;
+  while (i < n - 1) {
+    if (ys[i] >= threshold && ys[i] > ys[i - 1]) {
+      let j = i;
+      while (j < n - 1 && ys[j + 1] === ys[i]) j++;
+      if (j < n - 1 && ys[j] > ys[j + 1]) {
+        const mid = Math.floor((i + j) / 2);
+        let xPeak = xs[mid];
+        let yPeak = ys[mid];
+        // 3-point parabolic interpolation for sharp single-point peak
+        if (i === j && mid > 0 && mid < n - 1) {
+          const y0 = ys[mid - 1];
+          const y1 = ys[mid];
+          const y2 = ys[mid + 1];
+          const denom = y0 - 2 * y1 + y2;
+          if (Math.abs(denom) > 1e-18) {
+            const delta = Math.max(-0.5, Math.min(0.5, (0.5 * (y0 - y2)) / denom));
+            const dx = xs[mid + 1] - xs[mid];
+            xPeak = xs[mid] + delta * dx;
+            yPeak = Math.max(y1, y1 - 0.25 * (y0 - y2) * delta);
+          }
+        }
+        raw.push({ x: xPeak, y: yPeak });
+      }
+      i = j + 1;
+    } else {
+      i++;
+    }
+  }
+
+  // Merge/suppress maxima closer than 1.5% of the visible span (keep taller peak)
+  const minSep = (xs[n - 1] - xs[0]) * 0.015;
+  const sortedByHeight = [...raw].sort((a, b) => b.y - a.y);
+  const kept: CurveMaximum[] = [];
+  for (const p of sortedByHeight) {
+    if (!kept.some((k) => Math.abs(k.x - p.x) < minSep)) {
+      kept.push(p);
+    }
+  }
+  return kept.sort((a, b) => a.x - b.x);
 }
 
 export const UvVisSpectrumModal: React.FC<UvVisSpectrumModalProps> = ({
@@ -189,6 +261,7 @@ export const UvVisSpectrumModal: React.FC<UvVisSpectrumModalProps> = ({
   onNotify,
 }) => {
   const [showSticks, setShowSticks] = useState(true);
+  const [showCurveMaxima, setShowCurveMaxima] = useState(true);
   const [showLabelWavelength, setShowLabelWavelength] = useState(true);
   const [showLabelTransition, setShowLabelTransition] = useState(true);
   const [showLabelOrbital, setShowLabelOrbital] = useState(false);
@@ -251,6 +324,11 @@ export const UvVisSpectrumModal: React.FC<UvVisSpectrumModalProps> = ({
     [activeTransitions, minX, maxX, xAxis, yAxis, broadeningUnit, fwhmEv, fwhmNm]
   );
 
+  const curveMaxima = useMemo(
+    () => findCurveLocalMaxima(spectrum.xs, spectrum.ys, spectrum.maxY, 0.025),
+    [spectrum]
+  );
+
   const handleToggleAutoRange = (nextAuto: boolean) => {
     if (!nextAuto) {
       setManualMinX(String(autoBounds.minX));
@@ -270,12 +348,13 @@ export const UvVisSpectrumModal: React.FC<UvVisSpectrumModalProps> = ({
 
   if (!open) return null;
 
-  const hasAnyLabel = showLabelWavelength || showLabelTransition || showLabelOrbital;
+  const hasStickLabel = showLabelWavelength || showLabelTransition || showLabelOrbital;
+  const hasAnyLabel = hasStickLabel || showCurveMaxima;
   const W = 940;
   const H = 470;
   const padL = 78;
   const padR = showSticks && yAxis !== 'fosc' ? 68 : 34;
-  const padT = hasAnyLabel ? 82 : 48;
+  const padT = hasStickLabel && showCurveMaxima ? 94 : hasAnyLabel ? 80 : 48;
   const padB = 62;
   const plotW = W - padL - padR;
   const plotH = H - padT - padB;
@@ -337,9 +416,45 @@ export const UvVisSpectrumModal: React.FC<UvVisSpectrumModalProps> = ({
     return xv >= minX && xv <= maxX;
   });
 
-  // Smart peak label placement with greedy vertical staggering
+  // Shared bounding boxes so curve envelope maxima and transition stick labels never collide
+  const occupiedBoxes: { px: number; boxY: number; width: number; height: number }[] = [];
+
+  // 1. Place summed Gaussian curve envelope maxima first (highest visual priority)
+  const placedCurveMaxima: PlacedCurveMax[] = [];
+  if (showCurveMaxima && curveMaxima.length > 0) {
+    const topPeaks = [...curveMaxima]
+      .sort((a, b) => b.y - a.y)
+      .slice(0, 12)
+      .sort((a, b) => a.x - b.x);
+
+    for (const peak of topPeaks) {
+      const px = mapX(peak.x);
+      const anchorY = mapY(peak.y);
+      const text =
+        xAxis === 'nm' ? `${peak.x.toFixed(1)} нм` : `${peak.x.toFixed(2)} эВ`;
+      const width = Math.max(48, text.length * 6.0 + 10);
+      const height = 16;
+
+      let boxY = anchorY - height - 10;
+      for (let attempt = 0; attempt < 6; attempt++) {
+        const collides = occupiedBoxes.some(
+          (o) =>
+            Math.abs(o.px - px) < (o.width + width) * 0.54 &&
+            !(boxY + height + 2 < o.boxY || boxY > o.boxY + o.height + 2)
+        );
+        if (!collides) break;
+        boxY -= height + 4;
+      }
+      boxY = Math.max(26, boxY);
+
+      placedCurveMaxima.push({ peak, px, anchorY, boxY, text, width, height });
+      occupiedBoxes.push({ px, boxY, width, height });
+    }
+  }
+
+  // 2. Smart transition stick label placement with greedy vertical staggering
   const placedLabels: PlacedLabel[] = [];
-  if (hasAnyLabel && inRangeTransitions.length > 0) {
+  if (hasStickLabel && inRangeTransitions.length > 0) {
     const fThreshold = (minLabelFoscPct / 100) * spectrum.maxFOsc;
     const candidates = inRangeTransitions
       .filter((t) => (t.fOsc > 0 ? t.fOsc >= fThreshold : minLabelFoscPct === 0))
@@ -354,7 +469,7 @@ export const UvVisSpectrumModal: React.FC<UvVisSpectrumModalProps> = ({
     for (const tr of candidates) {
       const xv = xAxis === 'nm' ? tr.wavelengthNm : tr.energyEv;
       const px = mapX(xv);
-      // Anchor at higher of stick top or curve value at xv
+      // Anchor on the stick top when sticks are visible, otherwise on the curve at xv
       const idx = Math.max(
         0,
         Math.min(
@@ -364,7 +479,7 @@ export const UvVisSpectrumModal: React.FC<UvVisSpectrumModalProps> = ({
       );
       const curveY = mapY(spectrum.ys[idx] ?? 0);
       const stickY = showSticks ? mapStickY(tr.fOsc) : curveY;
-      const anchorY = Math.min(curveY, stickY);
+      const anchorY = showSticks ? stickY : curveY;
 
       const lines: string[] = [];
       if (showLabelTransition) lines.push(tr.label);
@@ -382,10 +497,10 @@ export const UvVisSpectrumModal: React.FC<UvVisSpectrumModalProps> = ({
       const lineH = 11.5;
       const height = lines.length * lineH + 4;
 
-      let boxY = Math.max(padT - height - 2, anchorY - height - 8);
-      // Stagger upwards if colliding with already placed labels
-      for (let attempt = 0; attempt < 5; attempt++) {
-        const collides = placedLabels.some(
+      let boxY = Math.max(padT - height - 2, Math.min(anchorY, curveY) - height - 8);
+      // Stagger upwards if colliding with curve maxima or earlier transition labels
+      for (let attempt = 0; attempt < 7; attempt++) {
+        const collides = occupiedBoxes.some(
           (other) =>
             Math.abs(other.px - px) < (other.width + width) * 0.52 &&
             !(boxY + height + 2 < other.boxY || boxY > other.boxY + other.height + 2)
@@ -393,9 +508,10 @@ export const UvVisSpectrumModal: React.FC<UvVisSpectrumModalProps> = ({
         if (!collides) break;
         boxY -= height + 4;
       }
-      boxY = Math.max(26, boxY);
+      boxY = Math.max(24, boxY);
 
       placedLabels.push({ tr, px, anchorY, boxY, lines, width, height });
+      occupiedBoxes.push({ px, boxY, width, height });
     }
   }
 
@@ -642,10 +758,12 @@ export const UvVisSpectrumModal: React.FC<UvVisSpectrumModalProps> = ({
                 y={18}
                 textAnchor="end"
                 fill="#64748B"
-                fontSize="10.5"
+                fontSize="10.2"
                 fontFamily="JetBrains Mono, ui-monospace, monospace"
               >
                 {fwhmText} · {inRangeTransitions.length} перех.
+                {showCurveMaxima && placedCurveMaxima.length > 0 ? ' · ◆ макс. кривой' : ''}
+                {hasStickLabel && placedLabels.length > 0 ? ' · ● переход' : ''}
               </text>
 
               {/* Gridlines */}
@@ -725,7 +843,7 @@ export const UvVisSpectrumModal: React.FC<UvVisSpectrumModalProps> = ({
                 strokeWidth="1"
               />
 
-              {/* Peak annotations with staggered leader lines */}
+              {/* Transition stick annotations with staggered leader lines */}
               {placedLabels.map((lbl) => (
                 <g key={`lbl-${lbl.tr.index}`}>
                   <line
@@ -767,6 +885,49 @@ export const UvVisSpectrumModal: React.FC<UvVisSpectrumModalProps> = ({
                       </text>
                     );
                   })}
+                </g>
+              ))}
+
+              {/* Summed Gaussian curve envelope maxima (composite peaks) */}
+              {placedCurveMaxima.map((cm, idx) => (
+                <g key={`cmax-${idx}`}>
+                  <line
+                    x1={cm.px}
+                    y1={cm.anchorY - 3}
+                    x2={cm.px}
+                    y2={cm.boxY + cm.height}
+                    stroke="#BE123C"
+                    strokeWidth="0.9"
+                    strokeDasharray="2 1.5"
+                  />
+                  <polygon
+                    points={`${cm.px},${cm.anchorY - 3.6} ${cm.px + 3.2},${cm.anchorY} ${cm.px},${cm.anchorY + 3.6} ${cm.px - 3.2},${cm.anchorY}`}
+                    fill="#BE123C"
+                    stroke="#FFFFFF"
+                    strokeWidth="0.7"
+                  />
+                  <rect
+                    x={cm.px - cm.width / 2}
+                    y={cm.boxY}
+                    width={cm.width}
+                    height={cm.height}
+                    rx="2"
+                    fill="#FFF1F2"
+                    fillOpacity="0.96"
+                    stroke="#FDA4AF"
+                    strokeWidth="0.8"
+                  />
+                  <text
+                    x={cm.px}
+                    y={cm.boxY + 11.2}
+                    textAnchor="middle"
+                    fill="#9F1239"
+                    fontSize="9.3"
+                    fontWeight="700"
+                    fontFamily="JetBrains Mono, ui-monospace, monospace"
+                  >
+                    {cm.text}
+                  </text>
                 </g>
               ))}
 
@@ -924,6 +1085,23 @@ export const UvVisSpectrumModal: React.FC<UvVisSpectrumModalProps> = ({
                   </span>
                 )}
               </>
+            ) : curveMaxima.length > 0 ? (
+              <span className="text-slate-600 truncate">
+                <span className="text-[#9F1239] font-semibold">◆ Максимумы кривой:</span>{' '}
+                {curveMaxima
+                  .slice(0, 6)
+                  .map((p) => {
+                    const xStr = xAxis === 'nm' ? `${p.x.toFixed(1)} нм` : `${p.x.toFixed(2)} эВ`;
+                    const yStr =
+                      yAxis === 'eps'
+                        ? `ε=${formatEpsTick(p.y)}`
+                        : yAxis === 'fosc'
+                        ? `f=${p.y.toFixed(3)}`
+                        : `I=${p.y.toFixed(2)}`;
+                    return `${xStr} (${yStr})`;
+                  })
+                  .join(' · ')}
+              </span>
             ) : (
               <span className="text-slate-400">
                 Наведите курсор на график, чтобы посмотреть λ, E, интенсивность и ближайший переход.
@@ -1122,6 +1300,15 @@ export const UvVisSpectrumModal: React.FC<UvVisSpectrumModalProps> = ({
             <div className="rounded-md border border-slate-200 bg-[#F8FAFC] p-3 space-y-2">
               <div className="font-semibold text-slate-800">Подписи пиков</div>
               <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-slate-700">
+                <label className="inline-flex items-center gap-1.5 cursor-pointer text-[#9F1239] font-medium">
+                  <input
+                    type="checkbox"
+                    checked={showCurveMaxima}
+                    onChange={(e) => setShowCurveMaxima(e.target.checked)}
+                    className="accent-[#BE123C]"
+                  />
+                  Максимумы кривой
+                </label>
                 <label className="inline-flex items-center gap-1.5 cursor-pointer">
                   <input
                     type="checkbox"
@@ -1150,7 +1337,7 @@ export const UvVisSpectrumModal: React.FC<UvVisSpectrumModalProps> = ({
                   Орбитали (H→L)
                 </label>
               </div>
-              {hasAnyLabel && (
+              {hasStickLabel && (
                 <div className="flex items-center gap-2 text-[11px] pt-0.5">
                   <span className="text-slate-500 whitespace-nowrap">Порог f:</span>
                   <input
