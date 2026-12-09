@@ -6,7 +6,11 @@ import React, {
   useState,
 } from 'react';
 import * as THREE from 'three';
-import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import {
+  FreeTrackballControls,
+  applyScreenOrbitDelta,
+  computeScreenBasis,
+} from '../utils/freeTrackballControls';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { Upload, FileCode2, Atom as AtomIcon } from 'lucide-react';
 import {
@@ -387,7 +391,7 @@ export const MoleculeViewport = forwardRef<ViewportHandle, MoleculeViewportProps
       perspCam: THREE.PerspectiveCamera;
       orthoCam: THREE.OrthographicCamera;
       activeCam: THREE.PerspectiveCamera | THREE.OrthographicCamera;
-      controls: OrbitControls;
+      controls: FreeTrackballControls;
       moleculeGroup: THREE.Group;
       labelGroup: THREE.Group;
       dipoleGroup: THREE.Group;
@@ -401,6 +405,7 @@ export const MoleculeViewport = forwardRef<ViewportHandle, MoleculeViewportProps
       requestRender: () => void;
       animTargetPos: THREE.Vector3 | null;
       animTargetLook: THREE.Vector3 | null;
+      animTargetUp: THREE.Vector3 | null;
       posFrontMat: THREE.Material | null;
       posBackMat: THREE.Material | null;
       negFrontMat: THREE.Material | null;
@@ -498,14 +503,15 @@ export const MoleculeViewport = forwardRef<ViewportHandle, MoleculeViewportProps
       );
       orthoCam.position.copy(perspCam.position);
 
-      const controls = new OrbitControls(perspCam, renderer.domElement);
-      controls.enableDamping = !isSoftwareGl;
-      controls.dampingFactor = 0.09;
-      controls.rotateSpeed = 0.85;
-      controls.zoomSpeed = 1.1;
-      controls.panSpeed = 0.8;
-      controls.minDistance = 0.5;
-      controls.maxDistance = 120;
+      const controls = new FreeTrackballControls(perspCam, renderer.domElement, {
+        enableDamping: !isSoftwareGl,
+        damping: 7.5,
+        rotateSpeed: 1.05,
+        panSpeed: 1.0,
+        zoomSpeed: 1.1,
+        minDistance: 0.5,
+        maxDistance: 120,
+      });
 
       const moleculeGroup = new THREE.Group();
       const labelGroup = new THREE.Group();
@@ -577,8 +583,10 @@ export const MoleculeViewport = forwardRef<ViewportHandle, MoleculeViewportProps
             if (isSoftwareGl) {
               ctx.activeCam.position.copy(ctx.animTargetPos);
               ctx.controls.target.copy(ctx.animTargetLook);
+              if (ctx.animTargetUp) ctx.activeCam.up.copy(ctx.animTargetUp);
               ctx.animTargetPos = null;
               ctx.animTargetLook = null;
+              ctx.animTargetUp = null;
             } else {
               const lambda = 10;
               ctx.activeCam.position.x = THREE.MathUtils.damp(ctx.activeCam.position.x, ctx.animTargetPos.x, lambda, dt);
@@ -587,21 +595,42 @@ export const MoleculeViewport = forwardRef<ViewportHandle, MoleculeViewportProps
               ctx.controls.target.x = THREE.MathUtils.damp(ctx.controls.target.x, ctx.animTargetLook.x, lambda, dt);
               ctx.controls.target.y = THREE.MathUtils.damp(ctx.controls.target.y, ctx.animTargetLook.y, lambda, dt);
               ctx.controls.target.z = THREE.MathUtils.damp(ctx.controls.target.z, ctx.animTargetLook.z, lambda, dt);
+
+              let upDone = true;
+              if (ctx.animTargetUp) {
+                const upAngle = ctx.activeCam.up.angleTo(ctx.animTargetUp);
+                if (upAngle > 0.005) {
+                  const alpha = 1 - Math.exp(-lambda * dt);
+                  const qFull = new THREE.Quaternion().setFromUnitVectors(
+                    ctx.activeCam.up.clone().normalize(),
+                    ctx.animTargetUp.clone().normalize()
+                  );
+                  const qStep = new THREE.Quaternion().slerp(qFull, alpha);
+                  ctx.activeCam.up.applyQuaternion(qStep).normalize();
+                  upDone = false;
+                } else {
+                  ctx.activeCam.up.copy(ctx.animTargetUp);
+                }
+              }
+
               if (
+                upDone &&
                 ctx.activeCam.position.distanceTo(ctx.animTargetPos) < 0.01 &&
                 ctx.controls.target.distanceTo(ctx.animTargetLook) < 0.01
               ) {
                 ctx.activeCam.position.copy(ctx.animTargetPos);
                 ctx.controls.target.copy(ctx.animTargetLook);
+                if (ctx.animTargetUp) ctx.activeCam.up.copy(ctx.animTargetUp);
                 ctx.animTargetPos = null;
                 ctx.animTargetLook = null;
+                ctx.animTargetUp = null;
               } else {
                 needsAnotherFrame = true;
               }
             }
           }
 
-          if (controls.update()) {
+          if (controls.update(dt)) {
             needsAnotherFrame = true;
           }
 
@@ -630,6 +659,7 @@ export const MoleculeViewport = forwardRef<ViewportHandle, MoleculeViewportProps
         if (threeRef.current) {
           threeRef.current.animTargetPos = null;
           threeRef.current.animTargetLook = null;
+          threeRef.current.animTargetUp = null;
         }
       };
       controls.addEventListener('start', onControlStart);
@@ -713,6 +743,7 @@ export const MoleculeViewport = forwardRef<ViewportHandle, MoleculeViewportProps
         requestRender,
         animTargetPos: null,
         animTargetLook: null,
+        animTargetUp: null,
         posFrontMat: null,
         posBackMat: null,
         negFrontMat: null,
@@ -761,19 +792,25 @@ export const MoleculeViewport = forwardRef<ViewportHandle, MoleculeViewportProps
       setCameraPreset(preset: CameraPreset) {
         const ctx = threeRef.current;
         if (!ctx) return;
+        ctx.controls.stopInertia();
         const dist = Math.max(ctx.boundingRadius * 3.1, 4.2);
         const c = ctx.center;
         const target = new THREE.Vector3();
-        if (preset === 'x') target.set(c.x + dist, c.y, c.z);
-        else if (preset === 'y') target.set(c.x, c.y + dist, c.z + 0.001);
-        else if (preset === 'z') target.set(c.x, c.y, c.z + dist);
-        else target.set(c.x + dist * 0.62, c.y + dist * 0.44, c.z + dist * 0.72);
+        const targetUp = new THREE.Vector3(0, 1, 0);
+        if (preset === 'x') {
+          target.set(c.x + dist, c.y, c.z);
+        } else if (preset === 'y') {
+          target.set(c.x, c.y + dist, c.z);
+          targetUp.set(0, 0, -1);
+        } else if (preset === 'z') {
+          target.set(c.x, c.y, c.z + dist);
+        } else {
+          target.set(c.x + dist * 0.62, c.y + dist * 0.44, c.z + dist * 0.72);
+        }
 
-        ctx.activeCam.up.set(0, 1, 0);
-        ctx.perspCam.up.set(0, 1, 0);
-        ctx.orthoCam.up.set(0, 1, 0);
         ctx.animTargetPos = target;
         ctx.animTargetLook = c.clone();
+        ctx.animTargetUp = targetUp;
         if (ctx.activeCam instanceof THREE.OrthographicCamera) {
           ctx.activeCam.zoom = 1;
           ctx.activeCam.updateProjectionMatrix();
@@ -785,6 +822,8 @@ export const MoleculeViewport = forwardRef<ViewportHandle, MoleculeViewportProps
         if (!ctx) return;
         ctx.animTargetPos = null;
         ctx.animTargetLook = null;
+        ctx.animTargetUp = null;
+        ctx.controls.stopInertia();
         const cam = ctx.activeCam;
         const dist = Math.max(cam.position.distanceTo(ctx.controls.target), 1);
         const scale =
@@ -792,11 +831,12 @@ export const MoleculeViewport = forwardRef<ViewportHandle, MoleculeViewportProps
             ? ((cam.top - cam.bottom) / Math.max(cam.zoom, 0.05)) * 0.06
             : dist * 0.055;
 
-        const forward = new THREE.Vector3()
-          .subVectors(ctx.controls.target, cam.position)
-          .normalize();
-        const right = new THREE.Vector3().crossVectors(forward, cam.up).normalize();
-        const screenUp = new THREE.Vector3().crossVectors(right, forward).normalize();
+        const forward = new THREE.Vector3();
+        const right = new THREE.Vector3();
+        const screenUp = new THREE.Vector3();
+        if (!computeScreenBasis(cam.position, ctx.controls.target, cam.up, forward, right, screenUp)) {
+          return;
+        }
 
         // Moving molecule visually right (+dx) / up (+dy) shifts camera left / down
         const shift = new THREE.Vector3()
@@ -812,6 +852,8 @@ export const MoleculeViewport = forwardRef<ViewportHandle, MoleculeViewportProps
         if (!ctx) return;
         ctx.animTargetPos = null;
         ctx.animTargetLook = null;
+        ctx.animTargetUp = null;
+        ctx.controls.stopInertia();
         const cam = ctx.activeCam;
         const offset = new THREE.Vector3().subVectors(cam.position, ctx.controls.target);
         ctx.controls.target.copy(ctx.center);
@@ -824,24 +866,16 @@ export const MoleculeViewport = forwardRef<ViewportHandle, MoleculeViewportProps
         if (!ctx) return;
         ctx.animTargetPos = null;
         ctx.animTargetLook = null;
+        ctx.animTargetUp = null;
+        ctx.controls.stopInertia();
         const cam = ctx.activeCam;
-        const offset = new THREE.Vector3().subVectors(cam.position, ctx.controls.target);
-        const forward = offset.clone().negate().normalize();
-        const right = new THREE.Vector3().crossVectors(forward, cam.up).normalize();
-        const screenUp = new THREE.Vector3().crossVectors(right, forward).normalize();
-
-        const qYaw = new THREE.Quaternion().setFromAxisAngle(
-          screenUp,
-          THREE.MathUtils.degToRad(-yawDeg)
-        );
-        const qPitch = new THREE.Quaternion().setFromAxisAngle(
-          right,
+        applyScreenOrbitDelta(
+          cam.position,
+          ctx.controls.target,
+          cam.up,
+          THREE.MathUtils.degToRad(yawDeg),
           THREE.MathUtils.degToRad(pitchDeg)
         );
-        const q = qYaw.multiply(qPitch);
-        offset.applyQuaternion(q);
-        cam.up.applyQuaternion(q).normalize();
-        cam.position.copy(ctx.controls.target).add(offset);
         cam.lookAt(ctx.controls.target);
         ctx.requestRender();
       },
@@ -850,6 +884,8 @@ export const MoleculeViewport = forwardRef<ViewportHandle, MoleculeViewportProps
         if (!ctx) return;
         ctx.animTargetPos = null;
         ctx.animTargetLook = null;
+        ctx.animTargetUp = null;
+        ctx.controls.stopInertia();
         const cam = ctx.activeCam;
         const camBack = new THREE.Vector3()
           .subVectors(cam.position, ctx.controls.target)
@@ -1105,7 +1141,8 @@ export const MoleculeViewport = forwardRef<ViewportHandle, MoleculeViewportProps
 
       ctx.activeCam = newCam;
       ctx.controls.object = newCam;
-      ctx.controls.update();
+      ctx.controls.stopInertia();
+      ctx.controls.update(0);
       ctx.projection = cameraProjection;
       ctx.requestRender();
     }, [cameraProjection]);
@@ -1316,6 +1353,10 @@ export const MoleculeViewport = forwardRef<ViewportHandle, MoleculeViewportProps
       // Recenter camera only when a new molecule is loaded (atom count changed or was empty)
       if (prevAtomCountRef.current !== atoms.length) {
         prevAtomCountRef.current = atoms.length;
+        ctx.animTargetPos = null;
+        ctx.animTargetLook = null;
+        ctx.animTargetUp = null;
+        ctx.controls.stopInertia();
         const dist = Math.max(radius * 2.8, 4.4);
         ctx.activeCam.up.set(0, 1, 0);
         ctx.perspCam.up.set(0, 1, 0);
@@ -1335,7 +1376,7 @@ export const MoleculeViewport = forwardRef<ViewportHandle, MoleculeViewportProps
           ctx.activeCam.bottom = -f / 2;
           ctx.activeCam.updateProjectionMatrix();
         }
-        ctx.controls.update();
+        ctx.controls.update(0);
       }
 
       ctx.requestRender();
