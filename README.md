@@ -12,6 +12,7 @@
 [![TypeScript](https://img.shields.io/badge/TypeScript-7-3178C6?style=flat-square&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![Three.js](https://img.shields.io/badge/Three.js-WebGL-0F172A?style=flat-square&logo=threedotjs&logoColor=white)](https://threejs.org/)
 [![Vite](https://img.shields.io/badge/Vite-8-646CFF?style=flat-square&logo=vite&logoColor=white)](https://vite.dev/)
+[![i18n](https://img.shields.io/badge/Languages-EN%20%7C%20RU%20%7C%20DE%20%7C%20FR%20%7C%20ZH-6366F1?style=flat-square)](#-english)
 [![PWA](https://img.shields.io/badge/PWA-Offline%20Ready-059669?style=flat-square)](https://orca.kim-g.ru/)
 
 **Language / Язык:** [English](#-english) · [Русский](#-русский)
@@ -32,6 +33,7 @@
 
 - 🌐 **Live deployment:** [https://orca.kim-g.ru/](https://orca.kim-g.ru/)
 - 🎨 **Publication-first light theme** tailored for papers, theses, and presentations
+- 🌍 **5 interface languages** (**English, Русский, Deutsch, Français, 中文**) with automatic browser detection + one-click **`EN pub.`** switch to export all figures, tables, and structures in English for international journals
 - ⚡ **Multi-threaded Web Worker engine** for on-the-fly GTO molecular orbital evaluation (up to `96³` grid resolution with LRU caching)
 
 ---
@@ -40,13 +42,15 @@
 
 | Module | Capabilities |
 | :--- | :--- |
-| **3D Structure Viewer** | Interactive Three.js WebGL viewport with **Ball-and-Stick**, **Stick**, and **CPK** styles, zoom-invariant 3D atom labels (`fixed size` & scale control), automatic bond-order perception, empty-canvas startup option, and HiDPI PNG screenshots to file or clipboard. |
-| **Molecular Orbitals (MO)** | On-the-fly Gaussian Type Orbital (GTO) volumetric grid calculation in a parallel Web Worker pool + Marching Tetrahedra isosurface extraction (**translucent**, **solid**, and **wireframe** modes), adjustable isovalue, phase colors, and RKS/UKS orbital list. |
-| **Frontier Orbitals & Dipole** | Interactive **HOMO–LUMO energy diagram** with gap reported directly in **eV** (`1 Eh = 27.211386245988 eV`), orbital occupancy overview, 3D **dipole moment vector** overlay, and Cartesian/magnitude table (`D` and `a.u.`). |
+| **3D Structure Viewer & Controls** | Interactive Three.js WebGL viewport with **Ball-and-Stick**, **Stick**, and **CPK** styles, perspective/orthographic camera, zoom-invariant 3D atom labels (`fixed size` & scale control), automatic bond-order perception, **collapsible right-side position panel** (collapsed by default) with **Move (pan) D-pad**, **Rotate (orbit) D-pad**, **clockwise / counter-clockwise in-plane roll buttons**, press-and-hold repeat, and **Fine / Normal** step toggle, plus HiDPI PNG screenshots to file or clipboard. |
+| **Adaptive Inspector & Overview** | Scalable **multi-row tab bar** (1 row for ≤3 tabs, 2 balanced rows for 4–8 tabs, expanding automatically to 3+ rows as new tools are added). **Overview** opens first by default, **Tools** is always last, **Orbitals** is always visible, and data-driven tabs (**Charges**, **Spins**, **IR**, **UV-Vis**) appear only when present in the file. Displays **solvent & solvation model** (`CPCM`, `CPCMC`, `SMD`, `COSMO`, `DRACO`, custom `ε`) or **Gas phase**. |
+| **Molecular Orbitals (MO)** | On-the-fly Gaussian Type Orbital (GTO) volumetric grid calculation in a parallel Web Worker pool + Marching Tetrahedra isosurface extraction (**translucent**, **solid**, and **wireframe** modes). Uses **per-lobe 3D centroid splitting & two-pass BackSide/FrontSide rendering** so front translucent lobes always appear cleanly in front of back lobes from every camera angle. Direct `.out` support via `!PrintBasis !PrintMOs` (including ORCA 6.0.0+ `NewGTO ... end;`), plus `.json`, `.molden`, and `.cube`. |
+| **Atomic Charges & Spin Populations** | Dedicated **Charges** and **Spins** tabs parsing final converged **Mulliken** and **Loewdin** atomic charges (RHF/RKS & UHF/UKS) and spin populations (UHF/UKS/ROHF). 3D **numeric labels on atoms** + optional **bipolar heatmap atom coloring** (red/blue for charges, amber/teal for spins) with floating legend, scrollable preview table with sum (`Σ`), and **separate Excel `.xlsx` exports** containing an **embedded framed PNG snapshot** of the molecule in its exact current screen orientation with 1-based atom numbers (`1..N`). |
+| **Frontier Orbitals & Dipole** | Interactive **HOMO–LUMO energy diagram** with gap reported directly in **eV** (`1 Eh = 27.211386245988 eV`), orbital occupancy overview, 3D **dipole moment vector** overlay (chemistry/physics convention), and Cartesian/magnitude table (`D` and `a.u.`). |
 | **TD-DFT UV-Vis Spectra** | Automatic parsing of ORCA 6 (`0-1A -> 1-1A`) and ORCA 5 TD-DFT outputs (electric dipole with velocity dipole fallback), singlet/triplet `STATE N:` blocks, HOMO/LUMO orbital contribution matching (RKS & UKS), spin and `f_osc >= 0.001` filters, and interactive Gaussian-broadened spectrum viewer. |
 | **IR Frequencies (`Freq`/`NumFreq`)** | Vibrational frequency parser with automatic **imaginary frequency alerts** (`< -50 cm⁻¹`), zero-mode tagging (`T/R`), interactive Gaussian IR spectrum plot, and publication export. |
-| **Geometry Optimization** | Step-by-step optimization trajectory playback (**Play / Pause**, scrubber), interactive SVG energy convergence chart, and single-step or full multi-frame trajectory export. |
-| **Settings & C# Export** | Persistent `localStorage` user defaults (rendering style, label sizes, decimal separator, UV-Vis/IR defaults) and a built-in **.NET 8 + WPF (C#)** starter project `.zip` exporter. |
+| **Geometry Optimization** | Step-by-step optimization trajectory playback (**Play / Pause**, speed selector, scrubber), interactive SVG energy convergence chart, and single-step or full multi-frame trajectory export. |
+| **i18n, Settings & C# Export** | Full 5-language UI (`en`, `ru`, `de`, `fr`, `zh`), dedicated **`EN pub.`** publication export toggle, persistent `localStorage` defaults, and a built-in **.NET 8 + WPF (C#)** starter project `.zip` exporter. |
 
 ---
 
@@ -77,20 +81,34 @@
 
 ---
 
+### Atomic Charges, Spin Populations & Excel Export with Molecule Image
+
+- **Separate inspector tabs:** **Charges** and **Spins** appear automatically whenever `MULLIKEN` or `LOEWDIN` tables are present (for geometry optimizations, the final converged block is extracted).
+- **3D visualization:** toggle numeric labels (`Off` / `Mulliken` / `Loewdin`) and optional **atom color mapping** (negative red → neutral → positive blue for charges; β-spin amber → neutral → α-spin teal for spin densities) with a symmetric `[-max, 0, +max]` legend.
+- **Publication-ready Excel (`.xlsx`) via ExcelJS:**
+  - Merged phase / solvent header above the active columns (`Gas phase`, `Acetonitrile (CPCMC)`, `Water (SMD)`, etc.)
+  - Columns: **1-based index** (`1, 2, 3…`), **element symbol** (`Atom`), `Mulliken`, `Loewdin` (numeric `0.000000` format), plus a live `=SUM(...)` row (`Σ`)
+  - **Embedded framed PNG snapshot** captured in the exact current viewport orientation (including any pan/rotate/roll applied with the right-side control panel), auto-cropped on a white background, with crisp **1-based atom numbers** directly on every atom matching the table
+
+---
+
 ### Supported File Formats
 
 | Extension | Content Parsed |
 | :--- | :--- |
-| `.out` / `.log` | ORCA 5 & 6.0+ text output: geometry, optimization steps & energies, dipole moment, orbital energies (HOMO/LUMO), `Freq`/`NumFreq` IR table, TD-DFT UV-Vis transitions & `STATE N:` orbital weights |
-| `.json` | `orca_2json` output with full basis set & MO coefficients for 3D orbital isosurface rendering |
+| `.out` / `.log` | ORCA 4, 5 & 6.0+ text output: geometry, optimization steps & energies, **solvent & solvation model** (`CPCM`/`CPCMC`/`SMD`/`COSMO`), dipole moment, **Mulliken & Loewdin atomic charges & spin populations**, orbital energies (HOMO/LUMO), direct basis & MO coefficients (`!PrintBasis !PrintMOs`), `Freq`/`NumFreq` IR table, TD-DFT UV-Vis transitions & `STATE N:` orbital weights |
+| `.json` | `orca_2json` output with full basis set, MO coefficients, and optional Mulliken/Loewdin charges & spins |
 | `.molden` / `.molden.input` | Molden basis set & MO coefficients (`orca_2mkl basename -molden`) for 3D orbitals |
 | `.cube` / `.cub` | Precomputed Gaussian Cube volumetric orbital/density grids |
 | `.xyz` | Single-frame or multi-frame molecular coordinates |
 | `.gbw` | Binary header inspector + built-in copyable CLI commands to convert via `orca_2json` or `orca_2mkl` |
 
-> **Tip for `.gbw` orbital rendering:**
+> **Tip for 3D orbital rendering:**
 > ```bash
-> # Recommended for ORCA 6.0+
+> # Option 1: Print directly into .out during ORCA calculation
+> !PrintBasis !PrintMOs
+>
+> # Option 2: Convert .gbw (ORCA 6.0+)
 > orca_2json job.gbw -property
 > # Or export to Molden format
 > orca_2mkl job -molden
@@ -108,31 +126,36 @@
 ├── public/                       # PWA icons, manifest assets, Apache .htaccess
 ├── src/
 │   ├── components/
-│   │   ├── MoleculeViewport.tsx  # Three.js 3D viewer, orbitals, dipole, zoom-invariant labels
-│   │   ├── InspectorPanel.tsx    # 5-tab inspector (Orbitals, Overview, IR, UV-Vis, Tools)
-│   │   ├── BottomDock.tsx        # Optimization playback controls & quick actions
+│   │   ├── MoleculeViewport.tsx  # Three.js 3D viewer, per-lobe MOs, charge/spin overlays, roll & numbered PNG capture
+│   │   ├── MoleculeNavPad.tsx    # Collapsible right-side control panel (2 D-pads + CW/CCW roll)
+│   │   ├── InspectorPanel.tsx    # Adaptive multi-row conditional tab inspector (Overview → … → Tools)
+│   │   ├── PopulationsTab.tsx    # Mulliken / Loewdin charges & spins tabs with 3D overlay & XLSX export
+│   │   ├── LanguageSwitcher.tsx  # 5-language UI selector & EN pub. export language toggle chip
+│   │   ├── BottomDock.tsx        # Optimization playback controls & quick viewport actions
 │   │   ├── HomoLumoDiagram.tsx   # Frontier MO diagram (eV)
 │   │   ├── OptConvergenceChart.tsx # Interactive SVG optimization energy chart
 │   │   ├── FrequenciesTab.tsx    # IR modes table, warnings & TSV/CSV/XLSX export
 │   │   ├── IrSpectrumModal.tsx   # Broadened IR spectrum viewer & exporter
 │   │   ├── UvVisTab.tsx          # TD-DFT transitions table, filters & export
 │   │   ├── UvVisSpectrumModal.tsx # UV-Vis Gaussian spectrum viewer, peak maxima & export
-│   │   ├── SettingsModal.tsx     # Persistent default preferences
+│   │   ├── SettingsModal.tsx     # Persistent default preferences & language settings
 │   │   ├── GbwHelperModal.tsx    # .gbw header inspector & conversion helper
 │   │   ├── CSharpExportModal.tsx # .NET 8 + WPF starter project exporter
 │   │   └── PWAInstallButton.tsx  # Native PWA install prompt
+│   ├── i18n/                     # Localization provider & dictionaries (en, ru, de, fr, zh)
 │   ├── quantum/
-│   │   ├── parsers.ts            # ORCA .out/.json/.molden/.cube/.xyz/.gbw parsers
+│   │   ├── parsers.ts            # ORCA .out/.json/.molden/.cube/.xyz/.gbw parsers (+ charges, spins, solvent, !PrintMOs)
 │   │   ├── gtoEval.ts            # Analytic GTO basis evaluation
 │   │   ├── gtoWorker.ts          # Web Worker volumetric slice evaluator
 │   │   ├── workerPool.ts         # Parallel worker pool + LRU grid cache
-│   │   ├── marchingCubes.ts      # Marching Tetrahedra isosurface extractor
+│   │   ├── marchingCubes.ts      # Marching Tetrahedra + Union-Find per-lobe centroid splitter
 │   │   ├── analysis.ts           # Bond inference, geometry metrics, dipole helpers
 │   │   ├── elements.ts           # Periodic table CPK colors & covalent radii
-│   │   └── demos.ts              # Built-in sample molecules with orbitals, IR & TD-DFT
+│   │   └── demos.ts              # Built-in sample molecules with orbitals, charges, IR & TD-DFT
 │   ├── types/quantum.ts          # Shared TypeScript domain interfaces
 │   ├── utils/
 │   │   ├── exporters.ts          # XYZ, MOL V2000, TSV, CSV (BOM), XLSX (write-excel-file)
+│   │   ├── populationXlsx.ts     # ExcelJS .xlsx exporter with embedded numbered molecule PNG
 │   │   ├── settings.ts           # localStorage persistence
 │   │   └── csharpExport.ts       # C# (.NET 8 + WPF) ZIP project generator
 │   └── hooks/usePWAInstall.ts    # PWA install lifecycle hook
@@ -178,8 +201,8 @@ See **[DEPLOY.md](DEPLOY.md)** for full setup instructions.
 ### Tech Stack
 
 - **UI & Framework:** React 19, TypeScript, Tailwind CSS v4, Lucide Icons, Motion
-- **3D Engine:** Three.js (WebGL) + custom Web Worker GTO engine & Marching Tetrahedra
-- **Export & Packaging:** `write-excel-file` (OOXML `.xlsx`), `jszip` (C# starter project `.zip`)
+- **3D Engine:** Three.js (WebGL) + custom Web Worker GTO engine, Marching Tetrahedra & per-lobe transparent depth sorting
+- **Export & Packaging:** `exceljs` (OOXML `.xlsx` with embedded PNG snapshots), `write-excel-file` (OOXML `.xlsx` spectra tables), `jszip` (C# starter project `.zip`)
 - **Build & Offline PWA:** Vite 8, `vite-plugin-pwa` (Workbox auto-update service worker)
 
 ---
@@ -193,6 +216,7 @@ See **[DEPLOY.md](DEPLOY.md)** for full setup instructions.
 
 - 🌐 **Рабочая версия:** [https://orca.kim-g.ru/](https://orca.kim-g.ru/)
 - 🎨 **Светлая публикационная тема** с высокой читаемостью графиков и 3D-структур
+- 🌍 **5 языков интерфейса** (**English, Русский, Deutsch, Français, 中文**) с автоопределением по браузеру + отдельный переключатель **`EN pub.`** для быстрого экспорта всех графиков, таблиц и структур на английском языке для зарубежных журналов
 - ⚡ **Многопоточный движок на Web Workers** для расчёта молекулярных орбиталей (GTO) в реальном времени (сетка до `96³` с LRU-кешированием)
 
 ---
@@ -201,13 +225,15 @@ See **[DEPLOY.md](DEPLOY.md)** for full setup instructions.
 
 | Раздел | Возможности |
 | :--- | :--- |
-| **3D-просмотр структуры** | Интерактивная сцена Three.js WebGL в режимах **Ball-and-Stick**, **Stick** и **CPK**, 3D-подписи атомов с фиксированным экранным размером (не зависят от зума), автоматическое определение кратности связей, опция запуска с пустым холстом, скриншоты HiDPI PNG в файл и буфер обмена. |
-| **Молекулярные орбитали (МО)** | Расчёт 3D-сеток гауссовых орбиталей (GTO) в пуле Web Workers + построение изоповерхностей методом Marching Tetrahedra (**полупрозрачный**, **сплошной** и **каркасный** режимы), настройка изозначения и цветов фаз, поддержка RKS и UKS. |
-| **Граничные орбитали и диполь** | Интерактивная диаграмма **HOMO–LUMO** с отображением щели в **эВ** (`1 Eh = 27.211386245988 eV`), 3D-вектор **дипольного момента** и таблица компонент (`D` и `a.u.`). |
+| **3D-просмотр и управление положением** | Интерактивная сцена Three.js WebGL в режимах **Ball-and-Stick**, **Stick** и **CPK**, перспективная и ортографическая камера, 3D-подписи атомов с фиксированным экранным размером, автоматическое определение кратности связей, **правая сворачиваемая панель управления** (свёрнута по умолчанию) с двумя D-pad (**сдвиг** и **вращение**), двумя кнопками **поворота против / по часовой стрелке** в плоскости экрана, поддержкой удержания и переключателем шага (**Точно / Обычно**), а также скриншоты HiDPI PNG в файл и буфер обмена. |
+| **Адаптивное меню и «Обзор»** | **Многострочная панель вкладок** (1 строка до 3 вкладок, 2 ровные строки для 4–8 и автоматическое расширение до 3 и более строк в будущем). **«Обзор»** всегда первый (открывается по умолчанию), **«Инструменты»** — последний, **«Орбитали»** видны всегда, а **«Заряды»**, **«Спины»**, **«ИК»** и **«UV-Vis»** показываются только при наличии данных в файле. В «Обзоре» отображаются **растворитель и метод его учёта** (`CPCM`, `CPCMC`, `SMD`, `COSMO`, `DRACO`, пользовательское `ε`) либо **«Газовая фаза»**. |
+| **Молекулярные орбитали (МО)** | Расчёт 3D-сеток гауссовых орбиталей (GTO) в пуле Web Workers + построение изоповерхностей методом Marching Tetrahedra (**полупрозрачный**, **сплошной** и **каркасный** режимы). **Разбиение на отдельные лепестки с 3D-центрами и двухпроходная отрисовка** (`BackSide`/`FrontSide`) гарантируют корректную видимость переднего полупрозрачного облака с любого ракурса. Прямое чтение из `.out` при наличии `!PrintBasis !PrintMOs` (включая синтаксис ORCA 6.0.0+ `NewGTO ... end;`), а также `.json`, `.molden` и `.cube`. |
+| **Заряды и спиновые значения** | Отдельные вкладки **«Заряды»** и **«Спины»** с разбором финальных таблиц **Mulliken** и **Loewdin** (заряды для RHF/RKS и UHF/UKS, спиновые плотности для UHF/UKS/ROHF). **Числовые подписи на 3D-молекуле** + опция **цветовой раскраски атомов** (красно-синяя для зарядов, янтарно-бирюзовая для спинов) с легендой, таблица с итоговой суммой (`Σ`) и **отдельные кнопки экспорта в Excel `.xlsx`** со **встроенным снимком молекулы в рамке** в текущем ракурсе и номерами всех атомов (`1..N`). |
+| **Граничные орбитали и диполь** | Интерактивная диаграмма **HOMO–LUMO** с отображением щели в **эВ** (`1 Eh = 27.211386245988 eV`), 3D-вектор **дипольного момента** (химическое и физическое направление) и таблица компонент (`D` и `a.u.`). |
 | **UV-Vis спектры (TD-DFT)** | Парсер TD-DFT расчётов ORCA 6 (`0-1A -> 1-1A`) и ORCA 5 (электрический диполь с резервным переходом на скоростной), блоки `STATE N:` для синглетов и триплетов, сопоставление главных орбитальных вкладов HOMO/LUMO (RKS и UKS), фильтры по спину и `f_osc >= 0.001`, интерактивный график с гауссовым уширением. |
 | **ИК-частоты (`Freq`/`NumFreq`)** | Разбор колебательных частот с автоматическим **предупреждением о мнимых частотах** (`< -50 см⁻¹`), выделением нулевых мод (`T/R`), построением уширённого ИК-спектра и экспортом таблиц. |
-| **Оптимизация геометрии** | Покадровый просмотр траектории (**Play / Pause**, ползунок шагов), интерактивный SVG-график сходимости энергии, экспорт отдельного шага или всей траектории. |
-| **Настройки и экспорт C#** | Сохранение настроек по умолчанию в `localStorage` (стиль отображения, подписи, разделитель дроби, параметры спектров) и генератор стартового проекта **.NET 8 + WPF (C#)** в `.zip`. |
+| **Оптимизация геометрии** | Покадровый просмотр траектории (**Play / Pause**, выбор скорости, ползунок шагов), интерактивный SVG-график сходимости энергии, экспорт отдельного шага или всей траектории. |
+| **Языки, настройки и экспорт C#** | Поддержка 5 языков (`en`, `ru`, `de`, `fr`, `zh`), переключатель публикационного экспорта **`EN pub.`**, сохранение настроек по умолчанию в `localStorage` и генератор стартового проекта **.NET 8 + WPF (C#)** в `.zip`. |
 
 ---
 
@@ -238,20 +264,34 @@ See **[DEPLOY.md](DEPLOY.md)** for full setup instructions.
 
 ---
 
+### Заряды, спиновые значения и экспорт в Excel с картинкой
+
+- **Отдельные вкладки:** **«Заряды»** и **«Спины»** появляются автоматически, если в файле найдены таблицы `MULLIKEN` или `LOEWDIN` (при оптимизации геометрии берётся последний финальный блок).
+- **3D-отображение:** числовые подписи на атомах (`Выкл` / `Mulliken` / `Loewdin`) и опциональная **раскраска атомов** по значению (красный → нейтральный → синий для зарядов; янтарный β → нейтральный → бирюзовый α для спинов) с симметричной шкалой-легендой.
+- **Экспорт в Excel (`.xlsx`) через ExcelJS (без ошибок восстановления):**
+  - Объединённый заголовок среды/растворителя над столбцами (`Газовая фаза`, `Acetonitrile (CPCMC)`, `Water (SMD)` и т.д., с учётом **`EN pub.`**)
+  - Столбцы: **номер с 1** (`1, 2, 3…`), **символ элемента** (`Атом`), `Mulliken`, `Loewdin` (числовой формат `0.000000`) и строка суммы `=SUM(...)` (`Σ`)
+  - **Встроенный PNG-снимок молекулы в рамке**, снятый ровно в текущем экранном положении (включая сдвиг и поворот по/против часовой стрелки с правой панели), автоматически обрезанный на белом фоне, с чёткими **номерами `1..N`** на каждом атоме, строго совпадающими с таблицей
+
+---
+
 ### Поддерживаемые форматы файлов
 
 | Расширение | Что считывается |
 | :--- | :--- |
-| `.out` / `.log` | Выдача ORCA 5 и 6.0+: геометрия, шаги оптимизации и энергии, дипольный момент, энергии орбиталей (HOMO/LUMO), таблица ИК-частот (`Freq`/`NumFreq`), переходы TD-DFT (UV-Vis) и орбитальные вклады `STATE N:` |
-| `.json` | Выгрузка `orca_2json` с базисом и коэффициентами МО для 3D-рендера орбиталей |
+| `.out` / `.log` | Выдача ORCA 4, 5 и 6.0+: геометрия, шаги оптимизации и энергии, **растворитель и модель учёта** (`CPCM`/`CPCMC`/`SMD`/`COSMO`), дипольный момент, **заряды и спиновые значения Mulliken и Loewdin**, энергии орбиталей (HOMO/LUMO), базис и матрица МО (`!PrintBasis !PrintMOs`), таблица ИК-частот (`Freq`/`NumFreq`), переходы TD-DFT (UV-Vis) и орбитальные вклады `STATE N:` |
+| `.json` | Выгрузка `orca_2json` с базисом, коэффициентами МО и (при наличии) зарядами/спинами Mulliken и Loewdin |
 | `.molden` / `.molden.input` | Файл Molden (`orca_2mkl имя -molden`) с базисом и МО для 3D-орбиталей |
 | `.cube` / `.cub` | Готовые объёмные сетки Gaussian Cube (орбитали / электронная плотность) |
 | `.xyz` | Одиночные структуры и многокадровые траектории |
 | `.gbw` | Инспектор бинарного заголовка + готовые команды конвертации через `orca_2json` и `orca_2mkl` |
 
-> **Как подготовить `.gbw` для 3D-орбиталей:**
+> **Как подготовить файл для 3D-орбиталей:**
 > ```bash
-> # Рекомендуемый способ для ORCA 6.0+
+> # Вариант 1: печатать базис и МО прямо в .out при расчёте ORCA
+> !PrintBasis !PrintMOs
+>
+> # Вариант 2: конвертировать .gbw (ORCA 6.0+)
 > orca_2json job.gbw -property
 > # Либо экспорт в формат Molden
 > orca_2mkl job -molden
