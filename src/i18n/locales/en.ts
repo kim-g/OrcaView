@@ -191,7 +191,7 @@ export const en = {
   'dock.shotOptsTitle': 'Screenshot background & resolution settings',
 
   // Inspector Tabs & Sections
-  'tab.orbitals': 'Orbit.',
+  'tab.orbitals': 'Orbitals',
   'tab.overview': 'Info',
   'tab.ir': 'IR',
   'tab.uvvis': 'UV-Vis',

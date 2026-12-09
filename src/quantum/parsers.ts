@@ -525,53 +525,128 @@ export function parseOrcaSolvationFromOut(lines: string[]): {
   let solvationModel: string | undefined;
   let solventName: string | undefined;
   let customEpsilon: string | undefined;
+  let inCpcmBlock = false;
+  let cpcmSmdFlag: boolean | undefined;
+  let inSolvationSection = false;
+  let solvationSectionRemaining = 0;
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
-    // Strip echoed input prefix like "|  8> "
-    const stripped = line.replace(/^\|\s*\d+>\s*/, '').trim();
 
-    if (stripped.startsWith('!')) {
-      const m = stripped.match(/\b(CPCMC?|SMD|COSMO|DRACO)\s*\(\s*([^)]+?)\s*\)/i);
-      if (m) {
-        solvationModel = m[1].toUpperCase();
-        solventName = m[2].trim();
-        break;
+    // 1. Parse echoed ORCA input lines strictly ("|  1> ...") with # comments stripped
+    const inputMatch = line.match(/^\|\s*\d+>\s*(.*)$/);
+    if (inputMatch) {
+      const noComment = inputMatch[1].replace(/#.*$/, '').trim();
+      if (!noComment) continue;
+
+      if (noComment.startsWith('!')) {
+        const m = noComment.match(/\b(CPCMC?|SMD|COSMO|DRACO)\s*\(\s*([^)]+?)\s*\)/i);
+        if (m) {
+          solvationModel = m[1].toUpperCase();
+          const rawSolvent = m[2].trim().replace(/^["']|["']$/g, '');
+          if (rawSolvent && !/^(none|vacuum|gas|off|false)$/i.test(rawSolvent)) {
+            solventName = rawSolvent;
+          }
+        } else if (!solvationModel && /\bCPCMC\b/i.test(noComment)) {
+          solvationModel = 'CPCMC';
+        } else if (!solvationModel && /\bCPCM\b/i.test(noComment)) {
+          solvationModel = 'CPCM';
+        } else if (!solvationModel && /\bCOSMO\b/i.test(noComment)) {
+          solvationModel = 'COSMO';
+        }
+        continue;
       }
-      if (!solvationModel && /\bCPCMC\b/i.test(stripped)) solvationModel = 'CPCMC';
-      else if (!solvationModel && /\bCPCM\b/i.test(stripped)) solvationModel = 'CPCM';
-      else if (!solvationModel && /\bSMD\b/i.test(stripped)) solvationModel = 'SMD';
-    }
 
-    if (/^solvent\s+["']([^"']+)["']/i.test(stripped)) {
-      const m = stripped.match(/^solvent\s+["']([^"']+)["']/i);
-      if (m) solventName = m[1].trim();
-    }
-
-    if (/^smdsolvent\s+["']([^"']+)["']/i.test(stripped)) {
-      const m = stripped.match(/^smdsolvent\s+["']([^"']+)["']/i);
-      if (m) {
-        solvationModel = 'SMD';
-        solventName = m[1].trim();
+      if (/^%cpcm\b/i.test(noComment)) {
+        inCpcmBlock = true;
       }
+      if (inCpcmBlock) {
+        if (/\bsmd\s+true\b/i.test(noComment)) {
+          cpcmSmdFlag = true;
+          solvationModel = 'SMD';
+        } else if (/\bsmd\s+false\b/i.test(noComment)) {
+          cpcmSmdFlag = false;
+        }
+
+        const smdSolvM = noComment.match(/\bsmdsolvent\s+["']([^"']+)["']/i);
+        if (smdSolvM) {
+          const val = smdSolvM[1].trim();
+          if (val && !/^(none|vacuum|gas)$/i.test(val)) {
+            solvationModel = 'SMD';
+            solventName = val;
+          }
+        } else {
+          const solvM = noComment.match(/\bsolvent\s+["']([^"']+)["']/i);
+          if (solvM) {
+            const val = solvM[1].trim();
+            if (val && !/^(none|vacuum|gas)$/i.test(val)) {
+              solventName = val;
+              if (!solvationModel) solvationModel = 'CPCM';
+            }
+          }
+        }
+
+        const epsM = noComment.match(/\bepsilon\s+([0-9]+(?:\.[0-9]+)?)/i);
+        if (epsM) {
+          customEpsilon = epsM[1];
+          if (!solvationModel) solvationModel = 'CPCM';
+        }
+
+        if (/\bend\b/i.test(noComment) && !/^%cpcm\b/i.test(noComment)) {
+          inCpcmBlock = false;
+        } else if (/^%cpcm\b.*\bend\b/i.test(noComment)) {
+          inCpcmBlock = false;
+        }
+      }
+      continue;
     }
 
-    if (/^epsilon\s+([0-9]+(?:\.[0-9]+)?)/i.test(stripped)) {
-      const m = stripped.match(/^epsilon\s+([0-9]+(?:\.[0-9]+)?)/i);
-      if (m) customEpsilon = m[1];
+    // 2. Parse actual ORCA runtime solvation output blocks (never arbitrary prose or citations)
+    const trimmed = line.trim();
+    if (/^-{4,}\s*CPCM SOLVATION MODEL\s*-{4,}$/i.test(trimmed) || /^CPCM SOLVATION MODEL$/i.test(trimmed)) {
+      if (!solvationModel) solvationModel = cpcmSmdFlag ? 'SMD' : 'CPCM';
+      inSolvationSection = true;
+      solvationSectionRemaining = 45;
+      continue;
     }
-
-    if (!solvationModel && /CPCM SOLVATION MODEL/i.test(line)) {
-      solvationModel = 'CPCM';
-    }
-    if (/SMD SOLVATION MODEL/i.test(line)) {
+    if (/^-{4,}\s*SMD SOLVATION MODEL\s*-{4,}$/i.test(trimmed) || /^SMD SOLVATION MODEL$/i.test(trimmed)) {
       solvationModel = 'SMD';
+      inSolvationSection = true;
+      solvationSectionRemaining = 45;
+      continue;
     }
-    if (!solventName && /^\s*Solvent\s*(?:Name)?\s*[:.]+\s*([A-Za-z0-9, _-]+?)\s*$/i.test(line)) {
-      const m = line.match(/^\s*Solvent\s*(?:Name)?\s*[:.]+\s*([A-Za-z0-9, _-]+?)\s*$/i);
-      if (m && !/^(none|vacuum|gas|true|false|yes|no)$/i.test(m[1].trim())) {
-        solventName = m[1].trim();
+    if (/^-{4,}\s*COSMO SOLVATION MODEL\s*-{4,}$/i.test(trimmed) || /^COSMO SOLVATION MODEL$/i.test(trimmed)) {
+      if (!solvationModel) solvationModel = 'COSMO';
+      inSolvationSection = true;
+      solvationSectionRemaining = 45;
+      continue;
+    }
+
+    if (inSolvationSection) {
+      solvationSectionRemaining--;
+      if (solvationSectionRemaining <= 0 || /^-{10,}$/.test(trimmed)) {
+        inSolvationSection = false;
+      } else {
+        if (/^SMD-CDS solvent descriptors/i.test(trimmed)) {
+          solvationModel = 'SMD';
+        }
+        if (!solventName) {
+          const m = trimmed.match(/^Solvent\s*(?:Name)?\s*[:.]+\s*([A-Za-z0-9, _-]+?)\s*$/i);
+          if (m && !/^(none|vacuum|gas|true|false|yes|no|custom)$/i.test(m[1].trim())) {
+            solventName = m[1].trim();
+          }
+        }
+        if (!customEpsilon) {
+          const epsM = trimmed.match(/^Epsilon\s*\.+\s*([0-9]+(?:\.[0-9]+)?)/i);
+          if (epsM) customEpsilon = epsM[1];
+        }
       }
+    }
+
+    if (/^(?:SMD CDS \(Gcds\)|SMD Solvation Free Energy)\s*:/i.test(trimmed)) {
+      solvationModel = 'SMD';
+    } else if (!solvationModel && /^CPCM Dielectric\s*:/i.test(trimmed)) {
+      solvationModel = 'CPCM';
     }
   }
 

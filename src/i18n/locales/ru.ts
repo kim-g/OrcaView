@@ -193,7 +193,7 @@ export const ru: TranslationDict = {
   'dock.shotOptsTitle': 'Настройки фона и разрешения скриншота',
 
   // Inspector Tabs & Sections
-  'tab.orbitals': 'Орбит.',
+  'tab.orbitals': 'Орбитали',
   'tab.overview': 'Обзор',
   'tab.ir': 'ИК',
   'tab.uvvis': 'UV-Vis',

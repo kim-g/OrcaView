@@ -309,7 +309,6 @@ export default function App() {
     if (cubeMo && savedSettings.autoRenderHomo) {
       setSelectedOrbitalKey(`${cubeMo.spin}-${cubeMo.index}`);
       setShowOrbital(true);
-      setInspectorTab('orbitals');
       return;
     }
 
@@ -317,15 +316,12 @@ export default function App() {
     if (savedSettings.autoRenderHomo && frontier.homo && dataset.basisSet && frontier.homo.coefficients) {
       setSelectedOrbitalKey(`${frontier.homo.spin}-${frontier.homo.index}`);
       setShowOrbital(true);
-      setInspectorTab('orbitals');
     } else if (dataset.orbitals.length > 0) {
       setSelectedOrbitalKey(frontier.homo ? `${frontier.homo.spin}-${frontier.homo.index}` : null);
       setOrbitalGrid(null);
-      setInspectorTab('orbitals');
     } else {
       setSelectedOrbitalKey(null);
       setOrbitalGrid(null);
-      setInspectorTab('overview');
     }
     // Only trigger when dataset identity changes
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -647,6 +643,7 @@ export default function App() {
     setIsoStats(null);
     setSelectedAtoms([]);
     setAtomOverlayMode('none');
+    setInspectorTab('overview');
     pushToast(t('toast.canvasCleared'), 'info');
   };
 
