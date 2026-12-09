@@ -103,6 +103,8 @@ export interface VolumetricGrid {
   threadsUsed?: number;
 }
 
+export type VibrationAmplitudeMode = 'normalized' | 'absolute';
+
 export interface VibrationalMode {
   mode: number;
   freqCm1: number;
@@ -114,6 +116,16 @@ export interface VibrationalMode {
   intensityKmMol: number;
   /** Squared transition dipole moment T**2 in a.u. */
   tSquared: number;
+  /** Normalized Cartesian normal-mode displacements [dx, dy, dz] per atom */
+  displacements?: [number, number, number][];
+}
+
+export interface GibbsReference {
+  name: string;
+  formula: string;
+  sourceFile: string;
+  gibbsEnergyEh: number;
+  savedAt: number;
 }
 
 export interface OrbitalContribution {

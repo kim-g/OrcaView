@@ -8,6 +8,7 @@ import {
   DipoleConvention,
   GbwInspectionInfo,
   GeometryQuality,
+  GibbsReference,
   GridResolution,
   MolecularOrbital,
   MoleculeDataset,
@@ -19,9 +20,17 @@ import {
   UvVisBroadeningUnit,
   UvVisXAxis,
   UvVisYAxis,
+  VibrationalMode,
+  VibrationAmplitudeMode,
   VolumetricGrid,
 } from './types/quantum';
-import { loadSettings, saveSettings } from './utils/settings';
+import {
+  clearGibbsReference,
+  loadGibbsReference,
+  loadSettings,
+  saveGibbsReference,
+  saveSettings,
+} from './utils/settings';
 import {
   formatMolV2000,
   formatMultiXyz,
@@ -36,6 +45,7 @@ import {
   mergeDatasetsIfCompatible,
   parseCube,
   parseMolden,
+  parseOrcaHess,
   parseOrcaJson,
   parseOrcaOut,
   parseXyz,
@@ -54,6 +64,7 @@ import {
   InspectorTab,
 } from './components/InspectorPanel';
 import { MoleculeNavPad } from './components/MoleculeNavPad';
+import { VibOverlayControls } from './components/VibOverlayControls';
 import { BottomDock } from './components/BottomDock';
 import { SettingsModal } from './components/SettingsModal';
 import { GbwHelperModal } from './components/GbwHelperModal';
@@ -197,6 +208,16 @@ export default function App() {
   const [atomOverlayColorMap, setAtomOverlayColorMap] = useState<boolean>(false);
   const [isExporting, setIsExporting] = useState<boolean>(false);
   const [toast, setToast] = useState<ToastState | null>(null);
+
+  // Hessian normal-mode animation & static publication vectors
+  const [selectedVibModeIndex, setSelectedVibModeIndex] = useState<number | null>(null);
+  const [vibPlaying, setVibPlaying] = useState<boolean>(false);
+  const [vibAmplitudeMode, setVibAmplitudeMode] = useState<VibrationAmplitudeMode>('normalized');
+  const [vibScale, setVibScale] = useState<number>(1.0);
+  const [vibStaticArrows, setVibStaticArrows] = useState<boolean>(false);
+
+  // Persisted Gibbs free energy reference (G₀)
+  const [gibbsRef, setGibbsRef] = useState<GibbsReference | null>(() => loadGibbsReference());
 
   const viewportRef = useRef<ViewportHandle | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -531,6 +552,8 @@ export default function App() {
             parsed = parseMolden(text, file.name);
           } else if (lower.endsWith('.cube') || lower.endsWith('.cub')) {
             parsed = parseCube(text, file.name);
+          } else if (lower.endsWith('.hess')) {
+            parsed = parseOrcaHess(text, file.name);
           } else if (lower.endsWith('.xyz')) {
             parsed = parseXyz(text, file.name);
           } else {
@@ -542,6 +565,9 @@ export default function App() {
           setDataset(finalDs);
           if (!merged) {
             setInspectorTab('overview');
+            setSelectedVibModeIndex(null);
+            setVibPlaying(false);
+            setVibStaticArrows(false);
           }
 
           const severeImag = (finalDs.frequencies ?? []).filter((m) => m.freqCm1 < -50);
@@ -574,6 +600,9 @@ export default function App() {
     const demo = getDemoDataset(demoId);
     setDataset(demo);
     setInspectorTab('overview');
+    setSelectedVibModeIndex(null);
+    setVibPlaying(false);
+    setVibStaticArrows(false);
     setDemoMenuOpen(false);
     pushToast(t('toast.demoLoaded', { name: localizeDemoName(demoId, activeLocale) }), 'info');
   };
@@ -643,9 +672,83 @@ export default function App() {
     setIsoStats(null);
     setSelectedAtoms([]);
     setAtomOverlayMode('none');
+    setSelectedVibModeIndex(null);
+    setVibPlaying(false);
+    setVibStaticArrows(false);
     setInspectorTab('overview');
     pushToast(t('toast.canvasCleared'), 'info');
   };
+
+  const activeVibMode = useMemo<VibrationalMode | null>(() => {
+    if (!dataset?.frequencies || selectedVibModeIndex === null) return null;
+    return dataset.frequencies.find((m) => m.mode === selectedVibModeIndex) ?? null;
+  }, [dataset, selectedVibModeIndex]);
+
+  const handleSelectVibMode = useCallback(
+    (mode: VibrationalMode | null) => {
+      if (!mode) {
+        setSelectedVibModeIndex(null);
+        setVibPlaying(false);
+        setVibStaticArrows(false);
+        return;
+      }
+      // Vibrations are defined around the equilibrium geometry (last opt step)
+      setOptPlaying(false);
+      if (dataset && dataset.optimizationSteps.length > 0) {
+        setOptStepIndex(dataset.optimizationSteps.length - 1);
+      }
+      setSelectedVibModeIndex(mode.mode);
+      if (mode.displacements && mode.displacements.length > 0) {
+        setVibPlaying(!vibStaticArrows);
+      } else {
+        setVibPlaying(false);
+      }
+    },
+    [dataset, vibStaticArrows]
+  );
+
+  const handleToggleVibPlaying = useCallback(() => {
+    if (vibStaticArrows) {
+      setVibStaticArrows(false);
+      setVibPlaying(true);
+    } else {
+      setVibPlaying((v) => !v);
+    }
+  }, [vibStaticArrows]);
+
+  const handleToggleVibStaticArrows = useCallback(() => {
+    setVibStaticArrows((prev) => {
+      const next = !prev;
+      if (next) setVibPlaying(false);
+      return next;
+    });
+  }, []);
+
+  const handleSetGibbsReference = useCallback(() => {
+    if (!dataset || dataset.gibbsEnergyEh === undefined) return;
+    const ref: GibbsReference = {
+      name: dataset.sourceFormat === 'demo' ? localizeDemoName(dataset.id, activeLocale) : dataset.name,
+      formula: dataset.formula,
+      sourceFile: dataset.sourceFile,
+      gibbsEnergyEh: dataset.gibbsEnergyEh,
+      savedAt: Date.now(),
+    };
+    saveGibbsReference(ref);
+    setGibbsRef(ref);
+    pushToast(
+      t('toast.gibbsRefSet', {
+        g: ref.gibbsEnergyEh.toFixed(6),
+        name: ref.name,
+      }),
+      'success'
+    );
+  }, [dataset, activeLocale, pushToast, t]);
+
+  const handleClearGibbsReference = useCallback(() => {
+    clearGibbsReference();
+    setGibbsRef(null);
+    pushToast(t('toast.gibbsRefCleared'), 'info');
+  }, [pushToast, t]);
 
   const handleSelectOrbital = (mo: MolecularOrbital) => {
     setSelectedOrbitalKey(`${mo.spin}-${mo.index}`);
@@ -837,7 +940,7 @@ export default function App() {
         ref={fileInputRef}
         type="file"
         multiple
-        accept=".out,.log,.txt,.gbw,.json,.molden,.input,.mkl,.cube,.cub,.xyz"
+        accept=".out,.log,.txt,.gbw,.json,.molden,.input,.mkl,.cube,.cub,.xyz,.hess"
         className="hidden"
         onChange={(e) => {
           if (e.target.files && e.target.files.length > 0) {
@@ -947,6 +1050,7 @@ export default function App() {
             showOrbital={showOrbital}
             onToggleShowOrbital={() => setShowOrbital((v) => !v)}
             orbitalGrid={orbitalGrid}
+            isComputingOrbital={isComputingOrbital}
             isoStats={isoStats}
             orbitalMode={orbitalMode}
             onOrbitalModeChange={setOrbitalMode}
@@ -963,9 +1067,22 @@ export default function App() {
             onOptStepChange={(idx) => {
               setOptPlaying(false);
               setOptStepIndex(idx);
+              setSelectedVibModeIndex(null);
+              setVibPlaying(false);
+              setVibStaticArrows(false);
             }}
             optPlaying={optPlaying}
-            onToggleOptPlaying={() => setOptPlaying((v) => !v)}
+            onToggleOptPlaying={() => {
+              setOptPlaying((v) => {
+                const next = !v;
+                if (next) {
+                  setSelectedVibModeIndex(null);
+                  setVibPlaying(false);
+                  setVibStaticArrows(false);
+                }
+                return next;
+              });
+            }}
             optSpeed={optSpeed}
             onOptSpeedChange={setOptSpeed}
             onDownloadStepXyz={handleDownloadStepXyz}
@@ -986,6 +1103,16 @@ export default function App() {
             irFwhm={irFwhm}
             onIrFwhmChange={setIrFwhm}
             onOpenSpectrumModal={() => setSpectrumModalOpen(true)}
+            selectedVibModeIndex={selectedVibModeIndex}
+            onSelectVibMode={handleSelectVibMode}
+            vibPlaying={vibPlaying}
+            onToggleVibPlaying={handleToggleVibPlaying}
+            vibAmplitudeMode={vibAmplitudeMode}
+            onVibAmplitudeModeChange={setVibAmplitudeMode}
+            vibScale={vibScale}
+            onVibScaleChange={setVibScale}
+            vibStaticArrows={vibStaticArrows}
+            onToggleVibStaticArrows={handleToggleVibStaticArrows}
             uvVisBroadeningUnit={uvVisBroadeningUnit}
             onUvVisBroadeningUnitChange={setUvVisBroadeningUnit}
             uvVisFwhmEv={uvVisFwhmEv}
@@ -1011,6 +1138,9 @@ export default function App() {
             onClearCanvas={handleClearCanvas}
             onSaveAsDefaults={handleSaveCurrentAsDefaults}
             onCopyXyz={handleCopyXyz}
+            gibbsRef={gibbsRef}
+            onSetGibbsReference={handleSetGibbsReference}
+            onClearGibbsReference={handleClearGibbsReference}
             atomOverlayMode={atomOverlayMode}
             onAtomOverlayModeChange={setAtomOverlayMode}
             atomOverlayColorMap={atomOverlayColorMap}
@@ -1067,6 +1197,26 @@ export default function App() {
             onLoadDemo={handleLoadDemo}
             hasDataset={!!dataset}
             viewportCaption={dockVisible ? viewportCaption : undefined}
+            vibMode={activeVibMode}
+            vibPlaying={vibPlaying}
+            vibAmplitudeMode={vibAmplitudeMode}
+            vibScale={vibScale}
+            vibStaticArrows={vibStaticArrows}
+          />
+
+          {/* Compact floating 3D Hessian vibration mini-panel */}
+          <VibOverlayControls
+            visible={dockVisible && !!activeVibMode}
+            mode={activeVibMode}
+            playing={vibPlaying}
+            onTogglePlaying={handleToggleVibPlaying}
+            amplitudeMode={vibAmplitudeMode}
+            onAmplitudeModeChange={setVibAmplitudeMode}
+            scale={vibScale}
+            onScaleChange={setVibScale}
+            staticArrows={vibStaticArrows}
+            onToggleStaticArrows={handleToggleVibStaticArrows}
+            onClose={() => handleSelectVibMode(null)}
           />
 
           {/* Right-side collapsible molecule movement & rotation panel (collapsed by default) */}

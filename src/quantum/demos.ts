@@ -179,12 +179,102 @@ function createFormaldehydeDemo(): MoleculeDataset {
       { mode: 3, freqCm1: 0.0, isImaginary: false, isZeroMode: true, eps: 0, intensityKmMol: 0, tSquared: 0 },
       { mode: 4, freqCm1: 0.0, isImaginary: false, isZeroMode: true, eps: 0, intensityKmMol: 0, tSquared: 0 },
       { mode: 5, freqCm1: 0.0, isImaginary: false, isZeroMode: true, eps: 0, intensityKmMol: 0, tSquared: 0 },
-      { mode: 6, freqCm1: 1192.45, isImaginary: false, isZeroMode: false, eps: 1.42, intensityKmMol: 6.12, tSquared: 0.00032 },
-      { mode: 7, freqCm1: 1268.82, isImaginary: false, isZeroMode: false, eps: 2.86, intensityKmMol: 12.35, tSquared: 0.00061 },
-      { mode: 8, freqCm1: 1538.14, isImaginary: false, isZeroMode: false, eps: 3.12, intensityKmMol: 13.48, tSquared: 0.00055 },
-      { mode: 9, freqCm1: 1814.67, isImaginary: false, isZeroMode: false, eps: 26.84, intensityKmMol: 116.42, tSquared: 0.00401 },
-      { mode: 10, freqCm1: 2872.31, isImaginary: false, isZeroMode: false, eps: 15.18, intensityKmMol: 65.84, tSquared: 0.00143 },
-      { mode: 11, freqCm1: 2931.08, isImaginary: false, isZeroMode: false, eps: 22.95, intensityKmMol: 99.51, tSquared: 0.00212 },
+      {
+        mode: 6,
+        freqCm1: 1192.45,
+        isImaginary: false,
+        isZeroMode: false,
+        eps: 1.42,
+        intensityKmMol: 6.12,
+        tSquared: 0.00032,
+        // Out-of-plane CH2 wagging (b1, along Z): O(0), C(1), H(2), H(3)
+        displacements: [
+          [0, 0, -0.07],
+          [0, 0, 0.24],
+          [0, 0, -0.68],
+          [0, 0, -0.68],
+        ],
+      },
+      {
+        mode: 7,
+        freqCm1: 1268.82,
+        isImaginary: false,
+        isZeroMode: false,
+        eps: 2.86,
+        intensityKmMol: 12.35,
+        tSquared: 0.00061,
+        // In-plane CH2 rocking (b2)
+        displacements: [
+          [0, -0.08, 0],
+          [0, 0.14, 0],
+          [0.52, -0.45, 0],
+          [-0.52, -0.45, 0],
+        ],
+      },
+      {
+        mode: 8,
+        freqCm1: 1538.14,
+        isImaginary: false,
+        isZeroMode: false,
+        eps: 3.12,
+        intensityKmMol: 13.48,
+        tSquared: 0.00055,
+        // In-plane H-C-H scissoring (a1)
+        displacements: [
+          [0.06, 0, 0],
+          [-0.14, 0, 0],
+          [0.39, -0.58, 0],
+          [0.39, 0.58, 0],
+        ],
+      },
+      {
+        mode: 9,
+        freqCm1: 1814.67,
+        isImaginary: false,
+        isZeroMode: false,
+        eps: 26.84,
+        intensityKmMol: 116.42,
+        tSquared: 0.00401,
+        // C=O stretch (a1)
+        displacements: [
+          [0.56, 0, 0],
+          [-0.78, 0, 0],
+          [0.18, 0.11, 0],
+          [0.18, -0.11, 0],
+        ],
+      },
+      {
+        mode: 10,
+        freqCm1: 2872.31,
+        isImaginary: false,
+        isZeroMode: false,
+        eps: 15.18,
+        intensityKmMol: 65.84,
+        tSquared: 0.00143,
+        // Symmetric C-H stretch (a1)
+        displacements: [
+          [0.02, 0, 0],
+          [0.10, 0, 0],
+          [-0.38, 0.59, 0],
+          [-0.38, -0.59, 0],
+        ],
+      },
+      {
+        mode: 11,
+        freqCm1: 2931.08,
+        isImaginary: false,
+        isZeroMode: false,
+        eps: 22.95,
+        intensityKmMol: 99.51,
+        tSquared: 0.00212,
+        // Antisymmetric C-H stretch (b2)
+        displacements: [
+          [0, 0.01, 0],
+          [0, -0.12, 0],
+          [-0.37, 0.59, 0],
+          [0.37, 0.59, 0],
+        ],
+      },
     ],
     hasTdDft: true,
     tdDftMethod: 'TD-DFT/TDA (B3LYP)',
@@ -416,24 +506,48 @@ function createBenzeneDemo(): MoleculeDataset {
     basisSet,
     hasHessian: true,
     freqMethod: 'freq',
-    frequencies: [
-      { mode: 6, freqCm1: 410.12, isImaginary: false, isZeroMode: false, eps: 0, intensityKmMol: 0.0, tSquared: 0 },
-      { mode: 7, freqCm1: 618.45, isImaginary: false, isZeroMode: false, eps: 0, intensityKmMol: 0.0, tSquared: 0 },
-      { mode: 8, freqCm1: 691.84, isImaginary: false, isZeroMode: false, eps: 24.12, intensityKmMol: 104.58, tSquared: 0.00945 },
-      { mode: 9, freqCm1: 862.30, isImaginary: false, isZeroMode: false, eps: 0, intensityKmMol: 0.0, tSquared: 0 },
-      { mode: 10, freqCm1: 1012.76, isImaginary: false, isZeroMode: false, eps: 0, intensityKmMol: 0.0, tSquared: 0 },
-      { mode: 11, freqCm1: 1058.92, isImaginary: false, isZeroMode: false, eps: 1.98, intensityKmMol: 8.61, tSquared: 0.00051 },
-      { mode: 12, freqCm1: 1058.94, isImaginary: false, isZeroMode: false, eps: 1.98, intensityKmMol: 8.62, tSquared: 0.00051 },
-      { mode: 13, freqCm1: 1196.15, isImaginary: false, isZeroMode: false, eps: 0, intensityKmMol: 0.0, tSquared: 0 },
-      { mode: 14, freqCm1: 1338.44, isImaginary: false, isZeroMode: false, eps: 0, intensityKmMol: 0.0, tSquared: 0 },
-      { mode: 15, freqCm1: 1514.28, isImaginary: false, isZeroMode: false, eps: 2.75, intensityKmMol: 11.94, tSquared: 0.00049 },
-      { mode: 16, freqCm1: 1514.31, isImaginary: false, isZeroMode: false, eps: 2.75, intensityKmMol: 11.93, tSquared: 0.00049 },
-      { mode: 17, freqCm1: 1632.51, isImaginary: false, isZeroMode: false, eps: 0, intensityKmMol: 0.0, tSquared: 0 },
-      { mode: 18, freqCm1: 3161.42, isImaginary: false, isZeroMode: false, eps: 0, intensityKmMol: 0.0, tSquared: 0 },
-      { mode: 19, freqCm1: 3186.74, isImaginary: false, isZeroMode: false, eps: 8.84, intensityKmMol: 38.35, tSquared: 0.00075 },
-      { mode: 20, freqCm1: 3186.77, isImaginary: false, isZeroMode: false, eps: 8.84, intensityKmMol: 38.34, tSquared: 0.00075 },
-      { mode: 21, freqCm1: 3198.11, isImaginary: false, isZeroMode: false, eps: 0, intensityKmMol: 0.0, tSquared: 0 },
-    ],
+    frequencies: (() => {
+      // Helper to synthesize authentic D6h ring / C-H normal modes for Benzene (atoms 0..5 C, 6..11 H)
+      const rad = (k: number) => (k * Math.PI) / 3;
+      const radial = (cAmp: number, hAmp: number, phase = 0, m = 0): [number, number, number][] =>
+        atoms.map((_, idx) => {
+          const k = idx % 6;
+          const th = rad(k);
+          const amp = (idx < 6 ? cAmp : hAmp) * Math.cos(m * th + phase);
+          return [amp * Math.cos(th), amp * Math.sin(th), 0];
+        });
+      const tang = (cAmp: number, hAmp: number, m = 0, phase = 0): [number, number, number][] =>
+        atoms.map((_, idx) => {
+          const k = idx % 6;
+          const th = rad(k);
+          const amp = (idx < 6 ? cAmp : hAmp) * Math.cos(m * th + phase);
+          return [-amp * Math.sin(th), amp * Math.cos(th), 0];
+        });
+      const oop = (cAmp: number, hAmp: number, m = 0, phase = 0): [number, number, number][] =>
+        atoms.map((_, idx) => {
+          const k = idx % 6;
+          const th = rad(k);
+          return [0, 0, (idx < 6 ? cAmp : hAmp) * Math.cos(m * th + phase)];
+        });
+      return [
+        { mode: 6, freqCm1: 410.12, isImaginary: false, isZeroMode: false, eps: 0, intensityKmMol: 0.0, tSquared: 0, displacements: oop(0.18, 0.32, 2, 0) },
+        { mode: 7, freqCm1: 618.45, isImaginary: false, isZeroMode: false, eps: 0, intensityKmMol: 0.0, tSquared: 0, displacements: radial(0.28, 0.25, 0, 2) },
+        { mode: 8, freqCm1: 691.84, isImaginary: false, isZeroMode: false, eps: 24.12, intensityKmMol: 104.58, tSquared: 0.00945, displacements: oop(-0.08, 0.39, 0, 0) },
+        { mode: 9, freqCm1: 862.30, isImaginary: false, isZeroMode: false, eps: 0, intensityKmMol: 0.0, tSquared: 0, displacements: oop(0.05, 0.38, 1, 0) },
+        { mode: 10, freqCm1: 1012.76, isImaginary: false, isZeroMode: false, eps: 0, intensityKmMol: 0.0, tSquared: 0, displacements: radial(0.29, 0.28, 0, 0) },
+        { mode: 11, freqCm1: 1058.92, isImaginary: false, isZeroMode: false, eps: 1.98, intensityKmMol: 8.61, tSquared: 0.00051, displacements: tang(0.14, -0.36, 1, 0) },
+        { mode: 12, freqCm1: 1058.94, isImaginary: false, isZeroMode: false, eps: 1.98, intensityKmMol: 8.62, tSquared: 0.00051, displacements: tang(0.14, -0.36, 1, Math.PI / 2) },
+        { mode: 13, freqCm1: 1196.15, isImaginary: false, isZeroMode: false, eps: 0, intensityKmMol: 0.0, tSquared: 0, displacements: tang(0.08, 0.38, 2, 0) },
+        { mode: 14, freqCm1: 1338.44, isImaginary: false, isZeroMode: false, eps: 0, intensityKmMol: 0.0, tSquared: 0, displacements: tang(-0.26, 0.31, 0, 0) },
+        { mode: 15, freqCm1: 1514.28, isImaginary: false, isZeroMode: false, eps: 2.75, intensityKmMol: 11.94, tSquared: 0.00049, displacements: radial(0.24, -0.31, 0, 1) },
+        { mode: 16, freqCm1: 1514.31, isImaginary: false, isZeroMode: false, eps: 2.75, intensityKmMol: 11.93, tSquared: 0.00049, displacements: radial(0.24, -0.31, Math.PI / 2, 1) },
+        { mode: 17, freqCm1: 1632.51, isImaginary: false, isZeroMode: false, eps: 0, intensityKmMol: 0.0, tSquared: 0, displacements: radial(0.32, -0.18, 0, 2) },
+        { mode: 18, freqCm1: 3161.42, isImaginary: false, isZeroMode: false, eps: 0, intensityKmMol: 0.0, tSquared: 0, displacements: radial(-0.04, 0.40, 0, 3) },
+        { mode: 19, freqCm1: 3186.74, isImaginary: false, isZeroMode: false, eps: 8.84, intensityKmMol: 38.35, tSquared: 0.00075, displacements: radial(-0.05, 0.42, 0, 1) },
+        { mode: 20, freqCm1: 3186.77, isImaginary: false, isZeroMode: false, eps: 8.84, intensityKmMol: 38.34, tSquared: 0.00075, displacements: radial(-0.05, 0.42, Math.PI / 2, 1) },
+        { mode: 21, freqCm1: 3198.11, isImaginary: false, isZeroMode: false, eps: 0, intensityKmMol: 0.0, tSquared: 0, displacements: radial(-0.04, 0.40, 0, 0) },
+      ];
+    })(),
     hasTdDft: true,
     tdDftMethod: 'TD-DFT (r2SCAN-3c)',
     tdDftDipoleType: 'electric',
@@ -601,9 +715,51 @@ function createWaterDemo(): MoleculeDataset {
       { mode: 3, freqCm1: 0.0, isImaginary: false, isZeroMode: true, eps: 0, intensityKmMol: 0, tSquared: 0 },
       { mode: 4, freqCm1: 0.0, isImaginary: false, isZeroMode: true, eps: 0, intensityKmMol: 0, tSquared: 0 },
       { mode: 5, freqCm1: 0.0, isImaginary: false, isZeroMode: true, eps: 0, intensityKmMol: 0, tSquared: 0 },
-      { mode: 6, freqCm1: 1624.85, isImaginary: false, isZeroMode: false, eps: 16.92, intensityKmMol: 73.41, tSquared: 0.00282 },
-      { mode: 7, freqCm1: 3811.42, isImaginary: false, isZeroMode: false, eps: 1.48, intensityKmMol: 6.42, tSquared: 0.00011 },
-      { mode: 8, freqCm1: 3918.76, isImaginary: false, isZeroMode: false, eps: 14.32, intensityKmMol: 62.15, tSquared: 0.00099 },
+      {
+        mode: 6,
+        freqCm1: 1624.85,
+        isImaginary: false,
+        isZeroMode: false,
+        eps: 16.92,
+        intensityKmMol: 73.41,
+        tSquared: 0.00282,
+        // H-O-H bending (a1): O(0) up +Y, H(1,2) swing inward/down
+        displacements: [
+          [0, 0.09, 0],
+          [0, -0.44, -0.55],
+          [0, -0.44, 0.55],
+        ],
+      },
+      {
+        mode: 7,
+        freqCm1: 3811.42,
+        isImaginary: false,
+        isZeroMode: false,
+        eps: 1.48,
+        intensityKmMol: 6.42,
+        tSquared: 0.00011,
+        // Symmetric O-H stretch (a1)
+        displacements: [
+          [0, 0.07, 0],
+          [0, -0.42, 0.57],
+          [0, -0.42, -0.57],
+        ],
+      },
+      {
+        mode: 8,
+        freqCm1: 3918.76,
+        isImaginary: false,
+        isZeroMode: false,
+        eps: 14.32,
+        intensityKmMol: 62.15,
+        tSquared: 0.00099,
+        // Antisymmetric O-H stretch (b2)
+        displacements: [
+          [0, 0, -0.09],
+          [0, -0.41, 0.57],
+          [0, 0.41, 0.57],
+        ],
+      },
     ],
     hasTdDft: true,
     tdDftMethod: 'TD-DFT/TDA (B3LYP)',

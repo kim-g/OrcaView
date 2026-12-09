@@ -26,10 +26,13 @@ import {
   ORBITAL_PALETTES,
   OrbitalRenderMode,
   ScreenshotBackground,
+  VibrationalMode,
+  VibrationAmplitudeMode,
   VolumetricGrid,
 } from '../types/quantum';
 import { computeCenterOfMass, getElementBySymbol } from '../quantum/elements';
 import { extractOrbitalIsosurfaces } from '../quantum/marchingCubes';
+import { computeModeDisplacements } from '../quantum/vibrations';
 import { DEMO_CATALOG } from '../quantum/demos';
 import { localizeDemoName, useI18n } from '../i18n';
 
@@ -93,6 +96,12 @@ interface MoleculeViewportProps {
   hasDataset: boolean;
   /** Subtle title overlay inside canvas corner when HUD is visible */
   viewportCaption?: string;
+  /** Active Hessian vibrational mode animation & static vector arrows */
+  vibMode?: VibrationalMode | null;
+  vibPlaying?: boolean;
+  vibAmplitudeMode?: VibrationAmplitudeMode;
+  vibScale?: number;
+  vibStaticArrows?: boolean;
 }
 
 const _vecA = new THREE.Vector3();
@@ -377,6 +386,11 @@ export const MoleculeViewport = forwardRef<ViewportHandle, MoleculeViewportProps
       onLoadDemo,
       hasDataset,
       viewportCaption,
+      vibMode = null,
+      vibPlaying = false,
+      vibAmplitudeMode = 'normalized',
+      vibScale = 1.0,
+      vibStaticArrows = false,
     } = props;
 
     const mountRef = useRef<HTMLDivElement | null>(null);
@@ -398,7 +412,25 @@ export const MoleculeViewport = forwardRef<ViewportHandle, MoleculeViewportProps
       orbitalGroup: THREE.Group;
       axesGroup: THREE.Group;
       measureGroup: THREE.Group;
+      vibArrowsGroup: THREE.Group;
       atomMeshes: THREE.Mesh[];
+      atomEntries: {
+        mesh: THREE.Mesh;
+        halo: THREE.Mesh | null;
+        label: THREE.Sprite | null;
+        baseX: number;
+        baseY: number;
+        baseZ: number;
+        radius: number;
+      }[];
+      bondSegments: {
+        fromIdx: number;
+        toIdx: number;
+        shift: number;
+        r: number;
+        half1: THREE.Mesh;
+        half2: THREE.Mesh;
+      }[];
       center: THREE.Vector3;
       boundingRadius: number;
       isSoftwareGl: boolean;
@@ -416,6 +448,16 @@ export const MoleculeViewport = forwardRef<ViewportHandle, MoleculeViewportProps
       negBackMeshes: THREE.Mesh[];
       projection: CameraProjection;
     } | null>(null);
+
+    const vibAnimRef = useRef<{
+      active: boolean;
+      displacements: [number, number, number][];
+      phase: number;
+    }>({
+      active: false,
+      displacements: [],
+      phase: 0,
+    });
 
     const measureModeRef = useRef(measureMode);
     measureModeRef.current = measureMode;
@@ -519,7 +561,16 @@ export const MoleculeViewport = forwardRef<ViewportHandle, MoleculeViewportProps
       const orbitalGroup = new THREE.Group();
       const axesGroup = new THREE.Group();
       const measureGroup = new THREE.Group();
-      scene.add(moleculeGroup, dipoleGroup, orbitalGroup, axesGroup, measureGroup, labelGroup);
+      const vibArrowsGroup = new THREE.Group();
+      scene.add(
+        moleculeGroup,
+        dipoleGroup,
+        vibArrowsGroup,
+        orbitalGroup,
+        axesGroup,
+        measureGroup,
+        labelGroup
+      );
 
       // Build clean XYZ axes triad
       const buildAxes = () => {
@@ -634,6 +685,53 @@ export const MoleculeViewport = forwardRef<ViewportHandle, MoleculeViewportProps
             needsAnotherFrame = true;
           }
 
+          // Advance harmonic normal-mode oscillation in-place
+          const vib = vibAnimRef.current;
+          if (ctx && vib.active && vib.displacements.length === ctx.atomEntries.length) {
+            const stepPhase = isSoftwareGl ? 0.35 : dt * (2 * Math.PI * 1.65);
+            vib.phase = (vib.phase + stepPhase) % (Math.PI * 2);
+            const sinPhase = Math.sin(vib.phase);
+
+            for (let i = 0; i < ctx.atomEntries.length; i++) {
+              const entry = ctx.atomEntries[i];
+              const d = vib.displacements[i];
+              const nx = entry.baseX + d[0] * sinPhase;
+              const ny = entry.baseY + d[1] * sinPhase;
+              const nz = entry.baseZ + d[2] * sinPhase;
+              entry.mesh.position.set(nx, ny, nz);
+              if (entry.halo) entry.halo.position.set(nx, ny, nz);
+              if (entry.label) entry.label.position.set(nx, ny + entry.radius + 0.24, nz);
+            }
+
+            for (let k = 0; k < ctx.bondSegments.length; k++) {
+              const seg = ctx.bondSegments[k];
+              const ea = ctx.atomEntries[seg.fromIdx];
+              const ec = ctx.atomEntries[seg.toIdx];
+              if (!ea || !ec) continue;
+              _vecA.copy(ea.mesh.position);
+              _vecB.copy(ec.mesh.position);
+              _dir.subVectors(_vecB, _vecA);
+              const len = _dir.length();
+              if (len < 1e-4) continue;
+              _dir.divideScalar(len);
+              _quat.setFromUnitVectors(_up, _dir);
+              _perp.set(0, 0, 1).cross(_dir);
+              if (_perp.lengthSq() < 1e-4) _perp.set(1, 0, 0).cross(_dir);
+              _perp.normalize();
+              const halfLen = len * 0.5;
+              _mid.copy(_vecA).addScaledVector(_dir, halfLen * 0.5).addScaledVector(_perp, seg.shift);
+              seg.half1.position.copy(_mid);
+              seg.half1.quaternion.copy(_quat);
+              seg.half1.scale.set(seg.r, halfLen, seg.r);
+
+              _mid.copy(_vecA).addScaledVector(_dir, halfLen * 1.5).addScaledVector(_perp, seg.shift);
+              seg.half2.position.copy(_mid);
+              seg.half2.quaternion.copy(_quat);
+              seg.half2.scale.set(seg.r, halfLen, seg.r);
+            }
+            needsAnotherFrame = true;
+          }
+
           const cam = ctx ? ctx.activeCam : perspCam;
           if (ctx) {
             updateAllLabelScales(
@@ -736,7 +834,10 @@ export const MoleculeViewport = forwardRef<ViewportHandle, MoleculeViewportProps
         orbitalGroup,
         axesGroup,
         measureGroup,
+        vibArrowsGroup,
         atomMeshes: [],
+        atomEntries: [],
+        bondSegments: [],
         center: new THREE.Vector3(),
         boundingRadius: 2.5,
         isSoftwareGl,
@@ -778,6 +879,7 @@ export const MoleculeViewport = forwardRef<ViewportHandle, MoleculeViewportProps
         disposeGroup(orbitalGroup);
         disposeGroup(axesGroup);
         disposeGroup(measureGroup);
+        disposeGroup(vibArrowsGroup);
         envTex.dispose();
         renderer.dispose();
         if (renderer.domElement.parentNode === container) {
@@ -974,6 +1076,7 @@ export const MoleculeViewport = forwardRef<ViewportHandle, MoleculeViewportProps
           orbital: ctx.orbitalGroup.visible,
           axes: ctx.axesGroup.visible,
           measure: ctx.measureGroup.visible,
+          vibArrows: ctx.vibArrowsGroup.visible,
         };
 
         const w = Math.max(container.clientWidth, 1);
@@ -991,6 +1094,7 @@ export const MoleculeViewport = forwardRef<ViewportHandle, MoleculeViewportProps
           ctx.orbitalGroup.visible = false;
           ctx.axesGroup.visible = false;
           ctx.measureGroup.visible = false;
+          ctx.vibArrowsGroup.visible = false;
 
           renderer.setPixelRatio(safeScale);
           renderer.setSize(w, h, false);
@@ -1104,6 +1208,7 @@ export const MoleculeViewport = forwardRef<ViewportHandle, MoleculeViewportProps
           ctx.orbitalGroup.visible = prevVis.orbital;
           ctx.axesGroup.visible = prevVis.axes;
           ctx.measureGroup.visible = prevVis.measure;
+          ctx.vibArrowsGroup.visible = prevVis.vibArrows;
           scene.background = prevBg;
           renderer.setClearColor(prevClearColor, prevClearAlpha);
           renderer.setPixelRatio(prevPixelRatio);
@@ -1156,6 +1261,8 @@ export const MoleculeViewport = forwardRef<ViewportHandle, MoleculeViewportProps
       disposeGroup(ctx.moleculeGroup);
       disposeGroup(ctx.labelGroup);
       ctx.atomMeshes = [];
+      ctx.atomEntries = [];
+      ctx.bondSegments = [];
 
       if (atoms.length === 0) {
         prevAtomCountRef.current = 0;
@@ -1228,8 +1335,9 @@ export const MoleculeViewport = forwardRef<ViewportHandle, MoleculeViewportProps
         ctx.atomMeshes.push(mesh);
 
         // Subtle selection halo ring
+        let halo: THREE.Mesh | null = null;
         if (isSel) {
-          const halo = new THREE.Mesh(
+          halo = new THREE.Mesh(
             new THREE.SphereGeometry(radius * 1.24, 24, 18),
             new THREE.MeshBasicMaterial({
               color: 0x1d4ed8,
@@ -1242,6 +1350,7 @@ export const MoleculeViewport = forwardRef<ViewportHandle, MoleculeViewportProps
           ctx.moleculeGroup.add(halo);
         }
 
+        let labelSprite: THREE.Sprite | null = null;
         if (overlay) {
           const val = overlay.values[a.index] ?? 0;
           const signStr = val > 0.0004 ? '+' : '';
@@ -1269,14 +1378,24 @@ export const MoleculeViewport = forwardRef<ViewportHandle, MoleculeViewportProps
             : val < -0.005
             ? 'rgba(254,242,242,0.95)'
             : 'rgba(255,255,255,0.92)';
-          const sp = createTextSprite(txt, txtColor, bgColor, 0.31);
-          sp.position.set(a.x, a.y + radius + 0.25, a.z);
-          ctx.labelGroup.add(sp);
+          labelSprite = createTextSprite(txt, txtColor, bgColor, 0.31);
+          labelSprite.position.set(a.x, a.y + radius + 0.25, a.z);
+          ctx.labelGroup.add(labelSprite);
         } else if (showAtomLabels) {
-          const sp = createTextSprite(`${a.symbol}${a.index + 1}`, '#0F172A', 'rgba(255,255,255,0.9)', 0.3);
-          sp.position.set(a.x, a.y + radius + 0.24, a.z);
-          ctx.labelGroup.add(sp);
+          labelSprite = createTextSprite(`${a.symbol}${a.index + 1}`, '#0F172A', 'rgba(255,255,255,0.9)', 0.3);
+          labelSprite.position.set(a.x, a.y + radius + 0.24, a.z);
+          ctx.labelGroup.add(labelSprite);
         }
+
+        ctx.atomEntries.push({
+          mesh,
+          halo,
+          label: labelSprite,
+          baseX: a.x,
+          baseY: a.y,
+          baseZ: a.z,
+          radius,
+        });
 
         minB.x = Math.min(minB.x, a.x);
         minB.y = Math.min(minB.y, a.y);
@@ -1341,6 +1460,15 @@ export const MoleculeViewport = forwardRef<ViewportHandle, MoleculeViewportProps
             m2.quaternion.copy(_quat);
             m2.scale.set(off.r, halfLen, off.r);
             ctx.moleculeGroup.add(m2);
+
+            ctx.bondSegments.push({
+              fromIdx: b.from,
+              toIdx: b.to,
+              shift: off.shift,
+              r: off.r,
+              half1: m1,
+              half2: m2,
+            });
           }
         }
       }
@@ -1648,6 +1776,140 @@ export const MoleculeViewport = forwardRef<ViewportHandle, MoleculeViewportProps
       ctx.requestRender();
     }, [orbitalMode, orbitalOpacity, paletteId]);
 
+    // 10. Normal-mode vibrational animation & static publication displacement vectors
+    useEffect(() => {
+      const ctx = threeRef.current;
+      if (!ctx) return;
+
+      disposeGroup(ctx.vibArrowsGroup);
+
+      const hasVecs =
+        !!vibMode?.displacements && vibMode.displacements.length === atoms.length && atoms.length > 0;
+
+      if (!hasVecs || !vibMode) {
+        vibAnimRef.current.active = false;
+        vibAnimRef.current.displacements = [];
+        vibAnimRef.current.phase = 0;
+        // Snap molecule back to equilibrium geometry
+        for (const entry of ctx.atomEntries) {
+          entry.mesh.position.set(entry.baseX, entry.baseY, entry.baseZ);
+          if (entry.halo) entry.halo.position.set(entry.baseX, entry.baseY, entry.baseZ);
+          if (entry.label) entry.label.position.set(entry.baseX, entry.baseY + entry.radius + 0.24, entry.baseZ);
+        }
+        for (const seg of ctx.bondSegments) {
+          const ea = ctx.atomEntries[seg.fromIdx];
+          const ec = ctx.atomEntries[seg.toIdx];
+          if (!ea || !ec) continue;
+          _vecA.set(ea.baseX, ea.baseY, ea.baseZ);
+          _vecB.set(ec.baseX, ec.baseY, ec.baseZ);
+          _dir.subVectors(_vecB, _vecA);
+          const len = _dir.length();
+          if (len < 1e-4) continue;
+          _dir.divideScalar(len);
+          _quat.setFromUnitVectors(_up, _dir);
+          _perp.set(0, 0, 1).cross(_dir);
+          if (_perp.lengthSq() < 1e-4) _perp.set(1, 0, 0).cross(_dir);
+          _perp.normalize();
+          const halfLen = len * 0.5;
+          _mid.copy(_vecA).addScaledVector(_dir, halfLen * 0.5).addScaledVector(_perp, seg.shift);
+          seg.half1.position.copy(_mid);
+          seg.half1.quaternion.copy(_quat);
+          seg.half1.scale.set(seg.r, halfLen, seg.r);
+          _mid.copy(_vecA).addScaledVector(_dir, halfLen * 1.5).addScaledVector(_perp, seg.shift);
+          seg.half2.position.copy(_mid);
+          seg.half2.quaternion.copy(_quat);
+          seg.half2.scale.set(seg.r, halfLen, seg.r);
+        }
+        ctx.requestRender();
+        return;
+      }
+
+      const scaledDisps = computeModeDisplacements(vibMode, vibAmplitudeMode, vibScale);
+      vibAnimRef.current.displacements = scaledDisps;
+
+      const shouldAnimate = vibPlaying && !vibStaticArrows;
+      vibAnimRef.current.active = shouldAnimate;
+
+      if (!shouldAnimate) {
+        vibAnimRef.current.phase = 0;
+        // Restore exact equilibrium coordinates when paused or showing static publication vectors
+        for (const entry of ctx.atomEntries) {
+          entry.mesh.position.set(entry.baseX, entry.baseY, entry.baseZ);
+          if (entry.halo) entry.halo.position.set(entry.baseX, entry.baseY, entry.baseZ);
+          if (entry.label) entry.label.position.set(entry.baseX, entry.baseY + entry.radius + 0.24, entry.baseZ);
+        }
+        for (const seg of ctx.bondSegments) {
+          const ea = ctx.atomEntries[seg.fromIdx];
+          const ec = ctx.atomEntries[seg.toIdx];
+          if (!ea || !ec) continue;
+          _vecA.set(ea.baseX, ea.baseY, ea.baseZ);
+          _vecB.set(ec.baseX, ec.baseY, ec.baseZ);
+          _dir.subVectors(_vecB, _vecA);
+          const len = _dir.length();
+          if (len < 1e-4) continue;
+          _dir.divideScalar(len);
+          _quat.setFromUnitVectors(_up, _dir);
+          _perp.set(0, 0, 1).cross(_dir);
+          if (_perp.lengthSq() < 1e-4) _perp.set(1, 0, 0).cross(_dir);
+          _perp.normalize();
+          const halfLen = len * 0.5;
+          _mid.copy(_vecA).addScaledVector(_dir, halfLen * 0.5).addScaledVector(_perp, seg.shift);
+          seg.half1.position.copy(_mid);
+          seg.half1.quaternion.copy(_quat);
+          seg.half1.scale.set(seg.r, halfLen, seg.r);
+          _mid.copy(_vecA).addScaledVector(_dir, halfLen * 1.5).addScaledVector(_perp, seg.shift);
+          seg.half2.position.copy(_mid);
+          seg.half2.quaternion.copy(_quat);
+          seg.half2.scale.set(seg.r, halfLen, seg.r);
+        }
+      }
+
+      if (vibStaticArrows) {
+        const isImag = vibMode.freqCm1 < -0.01;
+        const arrowColor = isImag ? 0xdc2626 : 0x1d4ed8;
+        const shaftMat = new THREE.MeshPhysicalMaterial({
+          color: arrowColor,
+          roughness: 0.25,
+          metalness: 0.2,
+          clearcoat: 0.3,
+        });
+        const shaftGeo = new THREE.CylinderGeometry(0.038, 0.038, 1, 14);
+        const headGeo = new THREE.ConeGeometry(0.095, 1, 18);
+
+        for (let i = 0; i < atoms.length; i++) {
+          const entry = ctx.atomEntries[i];
+          const d = scaledDisps[i];
+          if (!entry || !d) continue;
+          const amp = Math.hypot(d[0], d[1], d[2]);
+          if (amp < 0.015) continue;
+
+          const dir = new THREE.Vector3(d[0], d[1], d[2]).divideScalar(amp);
+          const arrowLen = Math.max(0.24, amp * 2.25);
+          const headLen = Math.min(0.26, Math.max(0.14, arrowLen * 0.36));
+          const shaftLen = Math.max(0.1, arrowLen - headLen * 0.35);
+
+          // Anchor inside outer edge of atom sphere so vector cleanly emerges for publication shots
+          const startDist = entry.radius * 0.72;
+          const grp = new THREE.Group();
+          const shaft = new THREE.Mesh(shaftGeo, shaftMat);
+          shaft.scale.set(1, shaftLen, 1);
+          shaft.position.y = startDist + shaftLen * 0.5;
+          grp.add(shaft);
+
+          const head = new THREE.Mesh(headGeo, shaftMat);
+          head.scale.set(1, headLen, 1);
+          head.position.y = startDist + shaftLen + headLen * 0.5;
+          grp.add(head);
+
+          grp.position.set(entry.baseX, entry.baseY, entry.baseZ);
+          grp.quaternion.setFromUnitVectors(_up, dir);
+          ctx.vibArrowsGroup.add(grp);
+        }
+      }
+
+      ctx.requestRender();
+    }, [vibMode, vibPlaying, vibAmplitudeMode, vibScale, vibStaticArrows, atoms, bonds, moleculeStyle, geometryQuality, selectedAtoms, atomOverlayMode, atomOverlayColorMap]);
+
     const handleDragOver = (e: React.DragEvent) => {
       e.preventDefault();
       e.stopPropagation();
@@ -1689,7 +1951,7 @@ export const MoleculeViewport = forwardRef<ViewportHandle, MoleculeViewportProps
 
         {/* Orbital computation progress banner (no backdrop-blur over WebGL) */}
         {isComputingOrbital && (
-          <div className="pointer-events-none absolute top-4 right-4 z-10 flex items-center gap-2 bg-white border border-slate-200 px-3 py-1.5 rounded-md text-xs font-medium text-slate-700 shadow-sm">
+          <div className="pointer-events-none absolute top-4 left-1/2 -translate-x-1/2 z-10 flex items-center gap-2 bg-white border border-slate-200 px-3 py-1.5 rounded-md text-xs font-medium text-slate-700 shadow-sm">
             <span className="inline-block h-3.5 w-3.5 rounded-full border-2 border-[#1D4ED8] border-t-transparent animate-spin" />
             <span>{t('viewport.computingMo')}</span>
           </div>
@@ -1734,6 +1996,7 @@ export const MoleculeViewport = forwardRef<ViewportHandle, MoleculeViewportProps
               <p className="mt-1.5 text-sm text-slate-600 leading-relaxed">
                 {t('viewport.emptyDesc')}{' '}
                 <span className="font-mono text-xs text-slate-800">.out</span>,{' '}
+                <span className="font-mono text-xs text-slate-800">.hess</span>,{' '}
                 <span className="font-mono text-xs text-slate-800">.gbw</span>,{' '}
                 <span className="font-mono text-xs text-slate-800">.json</span>{' '}
                 (orca_2json),{' '}
@@ -1785,7 +2048,7 @@ export const MoleculeViewport = forwardRef<ViewportHandle, MoleculeViewportProps
                 {t('viewport.dropHere')}
               </div>
               <div className="text-xs text-slate-500 font-mono mt-1">
-                .out · .gbw · .json · .molden · .cube · .xyz
+                .out · .hess · .gbw · .json · .molden · .cube · .xyz
               </div>
             </div>
           </div>

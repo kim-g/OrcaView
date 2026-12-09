@@ -509,6 +509,47 @@ export const en = {
   'pop.noSpins': 'No spin populations found (only printed for open-shell UHF/UKS/ROHF calculations).',
   'toast.chargesXlsxSaved': 'Atomic charges saved to Excel (.xlsx) with molecule image.',
   'toast.spinsXlsxSaved': 'Spin populations saved to Excel (.xlsx) with molecule image.',
+
+  // IR vibrational mode animation & static publication arrows
+  'vib.title': 'Vibrational mode 3D view',
+  'vib.pickHint': 'Click any frequency row below to animate or display static arrows.',
+  'vib.activeMode': 'Mode',
+  'vib.imaginaryShort': 'imaginary',
+  'vib.animate': 'Animate',
+  'vib.arrowsShort': 'Arrows',
+  'vib.arrowsPub': 'Static arrows (pub.)',
+  'vib.arrowsPubTitle': 'Show static displacement arrows without animation for publications',
+  'vib.modeNorm': 'Normalized',
+  'vib.modeNormTitle': 'Equal visual peak amplitude across all frequencies',
+  'vib.modeAbs': 'Physical ~1/√|ν|',
+  'vib.modeAbsTitle': 'Physical harmonic amplitude proportional to 1/√|ν|',
+  'vib.scaleLabel': 'Amplitude scale',
+  'vib.stopTitle': 'Stop vibration & clear arrows',
+  'vib.noVectorsHint': 'Cartesian displacement vectors (NORMAL MODES / .hess) were not found for this mode.',
+  'vib.rowClickTitle': 'Click to animate mode or toggle static displacement arrows',
+
+  // Gibbs free energy reference tool (ΔG)
+  'gibbs.title': 'Gibbs Free Energy Difference (ΔG)',
+  'gibbs.currentMol': 'Current molecule',
+  'gibbs.noEnergy': 'No Gibbs free energy found in this file (requires Freq / NumFreq thermochemistry).',
+  'gibbs.refLabel': 'Reference (0)',
+  'gibbs.noRef': 'No reference set. Fix a starting state as 0 to compare subsequent molecules.',
+  'gibbs.setZero': 'Set as 0',
+  'gibbs.clearRef': 'Clear',
+  'gibbs.deltaLabel': 'ΔG = G − G₀',
+  'gibbs.sameAsRef': 'Matches reference (0)',
+  'toast.gibbsRefSet': 'Reference G₀ = {g} Eh saved ({name}).',
+  'toast.gibbsRefCleared': 'Gibbs energy reference cleared.',
+
+  // Any-MO 3D geometry selector & compute control
+  'orbitalCalc.title': 'Select & Compute Any MO',
+  'orbitalCalc.prev': 'Previous orbital',
+  'orbitalCalc.next': 'Next orbital',
+  'orbitalCalc.computeBtn': 'Compute 3D MO geometry',
+  'orbitalCalc.computingBtn': 'Computing…',
+  'orbitalCalc.readyStatus': 'MO #{index} ({role}) · {ev} eV · grid ready',
+  'orbitalCalc.cubeStatus': 'Precomputed volumetric .cube grid',
+  'orbitalCalc.missingStatus': 'No MO coefficients in this file (!PrintBasis !PrintMOs, .json, or .molden)',
 } as const;
 
 export type TranslationKey = keyof typeof en;

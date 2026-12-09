@@ -2,6 +2,7 @@ import React from 'react';
 import {
   AlertCircle,
   AlertTriangle,
+  Box,
   ChevronLeft,
   ChevronRight,
   Copy,
@@ -13,6 +14,7 @@ import {
   Play,
   Ruler,
   Save,
+  Scale,
   SkipBack,
   SkipForward,
   Trash2,
@@ -22,6 +24,7 @@ import {
   AtomOverlayMode,
   DecimalSeparator,
   DipoleConvention,
+  GibbsReference,
   GridResolution,
   HARTREE_TO_EV,
   MolecularOrbital,
@@ -33,6 +36,8 @@ import {
   UvVisBroadeningUnit,
   UvVisXAxis,
   UvVisYAxis,
+  VibrationalMode,
+  VibrationAmplitudeMode,
   VolumetricGrid,
 } from '../types/quantum';
 import {
@@ -40,6 +45,7 @@ import {
   formatSecondaryGap,
   getOrbitalRoleLabel,
 } from '../quantum/analysis';
+import { computeGibbsDelta } from '../quantum/vibrations';
 import { HomoLumoDiagram } from './HomoLumoDiagram';
 import { OptConvergenceChart } from './OptConvergenceChart';
 import { FrequenciesTab } from './FrequenciesTab';
@@ -122,6 +128,7 @@ interface InspectorPanelProps {
   showOrbital: boolean;
   onToggleShowOrbital: () => void;
   orbitalGrid: VolumetricGrid | null;
+  isComputingOrbital: boolean;
   isoStats: { triangles: number; extractMs: number } | null;
   // Orbital styling
   orbitalMode: OrbitalRenderMode;
@@ -157,12 +164,22 @@ interface InspectorPanelProps {
   onToggleLabelFixedSize: () => void;
   labelScale: number;
   onLabelScaleChange: (s: number) => void;
-  // Frequencies & IR spectrum
+  // Frequencies, Hessian vibration & IR spectrum
   decimalSeparator: DecimalSeparator;
   onDecimalSeparatorChange: (sep: DecimalSeparator) => void;
   irFwhm: number;
   onIrFwhmChange: (v: number) => void;
   onOpenSpectrumModal: () => void;
+  selectedVibModeIndex: number | null;
+  onSelectVibMode: (mode: VibrationalMode | null) => void;
+  vibPlaying: boolean;
+  onToggleVibPlaying: () => void;
+  vibAmplitudeMode: VibrationAmplitudeMode;
+  onVibAmplitudeModeChange: (m: VibrationAmplitudeMode) => void;
+  vibScale: number;
+  onVibScaleChange: (s: number) => void;
+  vibStaticArrows: boolean;
+  onToggleVibStaticArrows: () => void;
   // UV-Vis TD-DFT spectrum
   uvVisBroadeningUnit: UvVisBroadeningUnit;
   onUvVisBroadeningUnitChange: (u: UvVisBroadeningUnit) => void;
@@ -184,6 +201,10 @@ interface InspectorPanelProps {
   onClearCanvas: () => void;
   onSaveAsDefaults: () => void;
   onCopyXyz: () => void;
+  // Gibbs free energy reference (ΔG)
+  gibbsRef: GibbsReference | null;
+  onSetGibbsReference: () => void;
+  onClearGibbsReference: () => void;
   // Atomic charges & spin populations
   atomOverlayMode: AtomOverlayMode;
   onAtomOverlayModeChange: (mode: AtomOverlayMode) => void;
@@ -208,6 +229,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = (props) => {
     showOrbital,
     onToggleShowOrbital,
     orbitalGrid,
+    isComputingOrbital,
     isoStats,
     orbitalMode,
     onOrbitalModeChange,
@@ -244,6 +266,16 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = (props) => {
     irFwhm,
     onIrFwhmChange,
     onOpenSpectrumModal,
+    selectedVibModeIndex,
+    onSelectVibMode,
+    vibPlaying,
+    onToggleVibPlaying,
+    vibAmplitudeMode,
+    onVibAmplitudeModeChange,
+    vibScale,
+    onVibScaleChange,
+    vibStaticArrows,
+    onToggleVibStaticArrows,
     uvVisBroadeningUnit,
     onUvVisBroadeningUnitChange,
     uvVisFwhmEv,
@@ -263,6 +295,9 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = (props) => {
     onClearCanvas,
     onSaveAsDefaults,
     onCopyXyz,
+    gibbsRef,
+    onSetGibbsReference,
+    onClearGibbsReference,
     atomOverlayMode,
     onAtomOverlayModeChange,
     atomOverlayColorMap,
@@ -546,6 +581,119 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = (props) => {
                     onSelectOrbital={onSelectOrbital}
                   />
                 )}
+
+                {/* Direct Any-MO Selector & Exact 3D Geometry Calculation */}
+                {dataset.orbitals.length > 0 && (() => {
+                  const spinOrbitals = dataset.orbitals.filter((o) => o.spin === activeSpin);
+                  if (spinOrbitals.length === 0) return null;
+                  const currentMo =
+                    spinOrbitals.find((o) => `${o.spin}-${o.index}` === selectedOrbitalKey) ??
+                    frontier?.homo ??
+                    spinOrbitals[0];
+                  const currentPos = Math.max(
+                    0,
+                    spinOrbitals.findIndex((o) => o.index === currentMo.index && o.spin === currentMo.spin)
+                  );
+                  const prevMo = currentPos > 0 ? spinOrbitals[currentPos - 1] : null;
+                  const nextMo = currentPos < spinOrbitals.length - 1 ? spinOrbitals[currentPos + 1] : null;
+                  const renderable = canRenderOrbital(currentMo);
+                  const role = currentMo.cubeGrid
+                    ? currentMo.label ?? 'Cube'
+                    : frontier
+                    ? getOrbitalRoleLabel(currentMo, frontier)
+                    : `MO ${currentMo.index}`;
+
+                  return (
+                    <div className="rounded-md border border-slate-200 bg-[#F8FAFC] p-2.5 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-slate-800">
+                          {t('orbitalCalc.title')}
+                        </span>
+                        <span className="text-[10.5px] font-mono tabular-nums text-slate-500">
+                          #{currentMo.index} · {role}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          disabled={!prevMo}
+                          onClick={() => prevMo && onSelectOrbital(prevMo)}
+                          title={t('orbitalCalc.prev')}
+                          aria-label={t('orbitalCalc.prev')}
+                          className="p-1.5 rounded-md border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 disabled:opacity-40 cursor-pointer shrink-0"
+                        >
+                          <ChevronLeft className="h-3.5 w-3.5" />
+                        </button>
+
+                        <select
+                          value={`${currentMo.spin}-${currentMo.index}`}
+                          onChange={(e) => {
+                            const target = spinOrbitals.find(
+                              (o) => `${o.spin}-${o.index}` === e.target.value
+                            );
+                            if (target) onSelectOrbital(target);
+                          }}
+                          className="flex-1 min-w-0 rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-mono tabular-nums text-slate-800 cursor-pointer"
+                        >
+                          {spinOrbitals.map((o) => {
+                            const r = o.cubeGrid
+                              ? o.label ?? 'Cube'
+                              : frontier
+                              ? getOrbitalRoleLabel(o, frontier)
+                              : `MO ${o.index}`;
+                            return (
+                              <option key={`${o.spin}-${o.index}`} value={`${o.spin}-${o.index}`}>
+                                #{o.index} {r} (
+                                {o.cubeGrid
+                                  ? 'Cube'
+                                  : `${o.energyEv.toFixed(2)} eV, occ=${o.occupancy.toFixed(0)}`}
+                                )
+                              </option>
+                            );
+                          })}
+                        </select>
+
+                        <button
+                          type="button"
+                          disabled={!nextMo}
+                          onClick={() => nextMo && onSelectOrbital(nextMo)}
+                          title={t('orbitalCalc.next')}
+                          aria-label={t('orbitalCalc.next')}
+                          className="p-1.5 rounded-md border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 disabled:opacity-40 cursor-pointer shrink-0"
+                        >
+                          <ChevronRight className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => onSelectOrbital(currentMo)}
+                        disabled={!renderable || isComputingOrbital}
+                        className="w-full inline-flex items-center justify-center gap-1.5 rounded-md bg-[#1D4ED8] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#1E40AF] disabled:bg-slate-200 disabled:text-slate-500 transition-colors cursor-pointer"
+                      >
+                        <Box className="h-3.5 w-3.5" />
+                        {isComputingOrbital ? t('orbitalCalc.computingBtn') : t('orbitalCalc.computeBtn')}
+                      </button>
+
+                      <div
+                        className={`text-[10.5px] font-mono tabular-nums leading-snug ${
+                          renderable ? 'text-slate-600' : 'text-amber-700'
+                        }`}
+                      >
+                        {currentMo.cubeGrid
+                          ? t('orbitalCalc.cubeStatus')
+                          : renderable
+                          ? t('orbitalCalc.readyStatus', {
+                              index: currentMo.index,
+                              role,
+                              ev: currentMo.energyEv.toFixed(2),
+                            })
+                          : t('orbitalCalc.missingStatus')}
+                      </div>
+                    </div>
+                  );
+                })()}
 
                 {/* 3D Isosurface Render Controls */}
                 <div className="pt-2 border-t border-slate-100 space-y-3">
@@ -1186,6 +1334,16 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = (props) => {
                 onIrFwhmChange={onIrFwhmChange}
                 onOpenSpectrumModal={onOpenSpectrumModal}
                 onNotify={onNotify}
+                selectedVibModeIndex={selectedVibModeIndex}
+                onSelectVibMode={onSelectVibMode}
+                vibPlaying={vibPlaying}
+                onToggleVibPlaying={onToggleVibPlaying}
+                vibAmplitudeMode={vibAmplitudeMode}
+                onVibAmplitudeModeChange={onVibAmplitudeModeChange}
+                vibScale={vibScale}
+                onVibScaleChange={onVibScaleChange}
+                vibStaticArrows={vibStaticArrows}
+                onToggleVibStaticArrows={onToggleVibStaticArrows}
               />
             )}
 
@@ -1211,6 +1369,101 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = (props) => {
             {/* TAB 5: TOOLS & COORDINATES */}
             {activeTab === 'tools' && (
               <div className="space-y-5">
+                {/* Gibbs Free Energy Difference (ΔG) Calculator */}
+                {(() => {
+                  const delta = computeGibbsDelta(dataset.gibbsEnergyEh, gibbsRef);
+                  const formatSigned = (val: number, decimals: number) => {
+                    if (Math.abs(val) < 10 ** -(decimals + 1)) return (0).toFixed(decimals);
+                    return `${val > 0 ? '+' : ''}${val.toFixed(decimals)}`;
+                  };
+                  return (
+                    <div className="rounded-md border border-slate-200 bg-[#F8FAFC] p-3 space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <h3 className="text-xs font-semibold text-slate-800 inline-flex items-center gap-1.5">
+                          <Scale className="h-3.5 w-3.5 text-[#1D4ED8]" />
+                          {t('gibbs.title')}
+                        </h3>
+                      </div>
+
+                      <div className="space-y-1 text-[11px]">
+                        <div className="flex items-baseline justify-between gap-2">
+                          <span className="text-slate-500">{t('gibbs.currentMol')}:</span>
+                          <span className="font-mono tabular-nums font-medium text-slate-900">
+                            {dataset.gibbsEnergyEh !== undefined
+                              ? `${dataset.gibbsEnergyEh.toFixed(6)} Eh`
+                              : '—'}
+                          </span>
+                        </div>
+                        {dataset.gibbsEnergyEh === undefined && (
+                          <p className="text-[11px] text-amber-800 leading-snug">
+                            {t('gibbs.noEnergy')}
+                          </p>
+                        )}
+
+                        <div className="flex items-baseline justify-between gap-2 pt-1 border-t border-slate-200/70">
+                          <span className="text-slate-500 shrink-0">{t('gibbs.refLabel')}:</span>
+                          {gibbsRef ? (
+                            <span
+                              className="font-mono tabular-nums text-slate-700 truncate text-right"
+                              title={`${gibbsRef.name} (${gibbsRef.sourceFile})`}
+                            >
+                              {gibbsRef.name} · {gibbsRef.gibbsEnergyEh.toFixed(6)} Eh
+                            </span>
+                          ) : (
+                            <span className="text-slate-400">—</span>
+                          )}
+                        </div>
+                        {!gibbsRef && (
+                          <p className="text-[11px] text-slate-500 leading-snug">
+                            {t('gibbs.noRef')}
+                          </p>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={dataset.gibbsEnergyEh === undefined}
+                          onClick={onSetGibbsReference}
+                          className="flex-1 rounded-md bg-[#1D4ED8] px-2.5 py-1.5 text-[11px] font-medium text-white hover:bg-[#1E40AF] disabled:bg-slate-200 disabled:text-slate-500 transition-colors cursor-pointer"
+                        >
+                          {t('gibbs.setZero')}
+                        </button>
+                        {gibbsRef && (
+                          <button
+                            type="button"
+                            onClick={onClearGibbsReference}
+                            className="rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer"
+                          >
+                            {t('gibbs.clearRef')}
+                          </button>
+                        )}
+                      </div>
+
+                      {delta && (
+                        <div className="rounded-md border border-slate-200 bg-white px-2.5 py-2 space-y-1">
+                          <div className="flex items-center justify-between text-[10.5px]">
+                            <span className="font-medium text-slate-500">{t('gibbs.deltaLabel')}</span>
+                            {Math.abs(delta.deltaEh) < 1e-7 && (
+                              <span className="text-emerald-700 font-medium">
+                                {t('gibbs.sameAsRef')}
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex items-baseline justify-between font-mono tabular-nums">
+                            <span className="text-sm font-semibold text-[#1D4ED8]">
+                              {formatSigned(delta.deltaEh, 6)} Eh
+                            </span>
+                            <span className="text-xs font-semibold text-slate-800">
+                              {formatSigned(delta.deltaEv, 4)} eV
+                            </span>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
+
                 {/* 3D Labels Zoom-Invariant Sizing */}
                 <div className="space-y-2.5 pb-3 border-b border-slate-100">
                   <h3 className="text-xs font-semibold text-slate-800">{t('inspector.toolsLabels')}</h3>

@@ -1,6 +1,7 @@
-import { AppSettings, Locale } from '../types/quantum';
+import { AppSettings, GibbsReference, Locale } from '../types/quantum';
 
 const STORAGE_KEY = 'orcaview.settings.v1';
+const GIBBS_REF_KEY = 'orcaview.gibbsRef.v1';
 
 export function detectBrowserLocale(): Locale {
   if (typeof navigator === 'undefined') return 'en';
@@ -94,4 +95,40 @@ export function resetSettings(): AppSettings {
   const factory = getFactorySettings();
   saveSettings(factory);
   return factory;
+}
+
+export function loadGibbsReference(): GibbsReference | null {
+  try {
+    const raw = localStorage.getItem(GIBBS_REF_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<GibbsReference>;
+    if (typeof parsed.gibbsEnergyEh !== 'number' || !Number.isFinite(parsed.gibbsEnergyEh)) {
+      return null;
+    }
+    return {
+      name: String(parsed.name || 'Reference'),
+      formula: String(parsed.formula || ''),
+      sourceFile: String(parsed.sourceFile || ''),
+      gibbsEnergyEh: parsed.gibbsEnergyEh,
+      savedAt: typeof parsed.savedAt === 'number' ? parsed.savedAt : Date.now(),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function saveGibbsReference(ref: GibbsReference): void {
+  try {
+    localStorage.setItem(GIBBS_REF_KEY, JSON.stringify(ref));
+  } catch {
+    // Ignore storage quota errors in private browsing
+  }
+}
+
+export function clearGibbsReference(): void {
+  try {
+    localStorage.removeItem(GIBBS_REF_KEY);
+  } catch {
+    // Ignore storage quota errors
+  }
 }

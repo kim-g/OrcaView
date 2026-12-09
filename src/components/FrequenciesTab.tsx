@@ -6,8 +6,17 @@ import {
   FileSpreadsheet,
   FileText,
   LineChart,
+  MoveUpRight,
+  Pause,
+  Play,
+  Square,
 } from 'lucide-react';
-import { DecimalSeparator, MoleculeDataset } from '../types/quantum';
+import {
+  DecimalSeparator,
+  MoleculeDataset,
+  VibrationalMode,
+  VibrationAmplitudeMode,
+} from '../types/quantum';
 import {
   formatFrequenciesCsvBlob,
   formatFrequenciesTsv,
@@ -27,6 +36,16 @@ interface FrequenciesTabProps {
   onIrFwhmChange: (v: number) => void;
   onOpenSpectrumModal: () => void;
   onNotify: (msg: string, tone?: 'info' | 'success' | 'error') => void;
+  selectedVibModeIndex: number | null;
+  onSelectVibMode: (mode: VibrationalMode | null) => void;
+  vibPlaying: boolean;
+  onToggleVibPlaying: () => void;
+  vibAmplitudeMode: VibrationAmplitudeMode;
+  onVibAmplitudeModeChange: (m: VibrationAmplitudeMode) => void;
+  vibScale: number;
+  onVibScaleChange: (s: number) => void;
+  vibStaticArrows: boolean;
+  onToggleVibStaticArrows: () => void;
 }
 
 export const FrequenciesTab: React.FC<FrequenciesTabProps> = ({
@@ -37,6 +56,16 @@ export const FrequenciesTab: React.FC<FrequenciesTabProps> = ({
   onIrFwhmChange,
   onOpenSpectrumModal,
   onNotify,
+  selectedVibModeIndex,
+  onSelectVibMode,
+  vibPlaying,
+  onToggleVibPlaying,
+  vibAmplitudeMode,
+  onVibAmplitudeModeChange,
+  vibScale,
+  onVibScaleChange,
+  vibStaticArrows,
+  onToggleVibStaticArrows,
 }) => {
   const { t, exportLocale } = useI18n();
   const [hideZeroModes, setHideZeroModes] = useState(true);
@@ -288,6 +317,156 @@ export const FrequenciesTab: React.FC<FrequenciesTabProps> = ({
         </div>
       </div>
 
+      {/* 3D Normal-Mode Vibration Controls (directly above the frequency table) */}
+      <div className="rounded-md border border-slate-200 bg-[#F8FAFC] p-2.5 space-y-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-xs font-semibold text-slate-800">{t('vib.title')}</span>
+          {selectedVibModeIndex !== null && (
+            <button
+              type="button"
+              onClick={() => onSelectVibMode(null)}
+              className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500 hover:text-slate-900 cursor-pointer"
+              title={t('vib.stopTitle')}
+            >
+              <Square className="h-3 w-3" />
+              {t('common.reset')}
+            </button>
+          )}
+        </div>
+
+        {(() => {
+          const activeMode =
+            selectedVibModeIndex !== null
+              ? allModes.find((m) => m.mode === selectedVibModeIndex) ?? null
+              : null;
+          const anyHasVecs = allModes.some((m) => m.displacements && m.displacements.length > 0);
+          if (!activeMode) {
+            return (
+              <p className="text-[11px] text-slate-500 leading-snug">
+                {anyHasVecs ? t('vib.pickHint') : t('vib.noVectorsHint')}
+              </p>
+            );
+          }
+
+          const hasVecs = Boolean(activeMode.displacements && activeMode.displacements.length > 0);
+          const isImag = activeMode.freqCm1 < -0.01;
+          if (!hasVecs) {
+            return (
+              <div className="space-y-1.5">
+                <div className="text-[11px] font-mono tabular-nums font-semibold text-slate-900">
+                  {t('vib.activeMode')} #{activeMode.mode}: {activeMode.freqCm1.toFixed(2)} {t('unit.cm1')}
+                </div>
+                <p className="text-[11px] text-amber-800 leading-snug">{t('vib.noVectorsHint')}</p>
+              </div>
+            );
+          }
+
+          return (
+            <div className="space-y-2">
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="text-slate-600">
+                  {t('vib.activeMode')} #{activeMode.mode}
+                  {isImag ? ` · ${t('vib.imaginaryShort')}` : ''}
+                </span>
+                <span
+                  className={`font-mono tabular-nums font-semibold ${
+                    isImag ? 'text-rose-700' : 'text-[#1D4ED8]'
+                  }`}
+                >
+                  {activeMode.freqCm1.toFixed(2)} {t('unit.cm1')}
+                </span>
+              </div>
+
+              {/* Play/Pause animation & Static Publication Arrows */}
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={onToggleVibPlaying}
+                  className={`inline-flex items-center justify-center gap-1.5 rounded-md border py-1.5 px-2 text-[11px] font-medium transition-colors cursor-pointer ${
+                    vibPlaying && !vibStaticArrows
+                      ? 'border-[#1D4ED8] bg-[#1D4ED8] text-white'
+                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  {vibPlaying && !vibStaticArrows ? (
+                    <>
+                      <Pause className="h-3.5 w-3.5" />
+                      {t('inspector.pause')}
+                    </>
+                  ) : (
+                    <>
+                      <Play className="h-3.5 w-3.5" />
+                      {t('vib.animate')}
+                    </>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onToggleVibStaticArrows}
+                  className={`inline-flex items-center justify-center gap-1.5 rounded-md border py-1.5 px-2 text-[11px] font-medium transition-colors cursor-pointer ${
+                    vibStaticArrows
+                      ? 'border-[#1D4ED8] bg-[#EFF6FF] text-[#1D4ED8]'
+                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                  }`}
+                  title={t('vib.arrowsPubTitle')}
+                >
+                  <MoveUpRight className="h-3.5 w-3.5 shrink-0" />
+                  <span className="truncate">{t('vib.arrowsShort')}</span>
+                </button>
+              </div>
+
+              {/* Normalized vs Physical ~1/sqrt(|ν|) amplitude */}
+              <div className="grid grid-cols-2 gap-1 p-0.5 bg-slate-200/70 rounded-md">
+                <button
+                  type="button"
+                  onClick={() => onVibAmplitudeModeChange('normalized')}
+                  className={`py-1 px-1.5 text-[10.5px] font-medium rounded transition-colors cursor-pointer truncate ${
+                    vibAmplitudeMode === 'normalized'
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                  title={t('vib.modeNormTitle')}
+                >
+                  {t('vib.modeNorm')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onVibAmplitudeModeChange('absolute')}
+                  className={`py-1 px-1.5 text-[10.5px] font-medium rounded transition-colors cursor-pointer truncate ${
+                    vibAmplitudeMode === 'absolute'
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                  title={t('vib.modeAbsTitle')}
+                >
+                  {t('vib.modeAbs')}
+                </button>
+              </div>
+
+              {/* Amplitude scale slider */}
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="text-slate-500">{t('vib.scaleLabel')}</span>
+                  <span className="font-mono tabular-nums font-medium text-slate-800">
+                    {vibScale.toFixed(1)}×
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0.3}
+                  max={2.5}
+                  step={0.1}
+                  value={vibScale}
+                  onChange={(e) => onVibScaleChange(Number.parseFloat(e.target.value))}
+                  className="w-full"
+                />
+              </div>
+            </div>
+          );
+        })()}
+      </div>
+
       {/* Frequencies Table */}
       <div className="space-y-1.5">
         <div className="flex items-center justify-between text-xs">
@@ -321,18 +500,24 @@ export const FrequenciesTab: React.FC<FrequenciesTabProps> = ({
               {visibleModes.map((m) => {
                 const isSevere = m.freqCm1 < -50;
                 const isMinor = m.isImaginary && !isSevere;
+                const isSelected = selectedVibModeIndex === m.mode;
+                const hasVecs = Boolean(m.displacements && m.displacements.length > 0);
                 return (
                   <tr
                     key={m.mode}
-                    className={
-                      isSevere
-                        ? 'bg-rose-50 text-rose-900 font-semibold'
+                    onClick={() => onSelectVibMode(isSelected ? null : m)}
+                    title={hasVecs ? t('vib.rowClickTitle') : t('vib.noVectorsHint')}
+                    className={`cursor-pointer transition-colors ${
+                      isSelected
+                        ? 'bg-[#EFF6FF] text-[#1D4ED8] font-semibold'
+                        : isSevere
+                        ? 'bg-rose-50 text-rose-900 font-semibold hover:bg-rose-100/70'
                         : isMinor
-                        ? 'bg-amber-50/70 text-amber-900'
+                        ? 'bg-amber-50/70 text-amber-900 hover:bg-amber-100/60'
                         : m.isZeroMode
-                        ? 'text-slate-400'
+                        ? 'text-slate-400 hover:bg-slate-50'
                         : 'text-slate-700 hover:bg-slate-50'
-                    }
+                    }`}
                   >
                     <td className="py-1 px-2 text-slate-500">{m.mode}</td>
                     <td className="py-1 px-1.5 text-right">

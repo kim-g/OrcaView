@@ -303,6 +303,16 @@ export function parseOrcaOut(text: string, fileName: string): MoleculeDataset {
             coefficients: vec,
           });
         }
+        for (const [idx, vec] of moMatrix.beta.entries()) {
+          orbitals.push({
+            index: idx,
+            spin: 'beta',
+            occupancy: 0,
+            energyEh: 0,
+            energyEv: 0,
+            coefficients: vec,
+          });
+        }
       }
     } else if (moMatrix.foundHeader) {
       warnings.push(
@@ -319,8 +329,8 @@ export function parseOrcaOut(text: string, fileName: string): MoleculeDataset {
     );
   }
 
-  // Parse VIBRATIONAL FREQUENCIES and IR SPECTRUM (Freq / NumFreq Hessian)
-  const { frequencies, hasHessian, freqMethod } = parseOrcaFrequenciesFromOut(lines);
+  // Parse VIBRATIONAL FREQUENCIES, NORMAL MODES, and IR SPECTRUM (Freq / NumFreq Hessian)
+  const { frequencies, hasHessian, freqMethod } = parseOrcaFrequenciesFromOut(lines, finalAtoms.length);
 
   // Parse TD-DFT / CIS UV-Vis ABSORPTION SPECTRUM and excited-state orbital contributions
   const {
@@ -668,10 +678,125 @@ export function parseOrcaSolventFromOut(lines: string[]): string | undefined {
 }
 
 /**
- * Parses the last VIBRATIONAL FREQUENCIES and IR SPECTRUM tables from an ORCA 5/6 .out file.
- * Supports both analytical `Freq` and numerical `NumFreq` calculations.
+ * Parses the last NORMAL MODES Cartesian displacement matrix (3*N rows x M columns)
+ * from an ORCA 4/5/6 .out file (or $normal_modes block).
  */
-function parseOrcaFrequenciesFromOut(lines: string[]): {
+export function parseOrcaNormalModesFromOut(
+  lines: string[],
+  atomCount: number
+): Map<number, [number, number, number][]> {
+  const result = new Map<number, [number, number, number][]>();
+  if (atomCount <= 0) return result;
+  const nCoord = atomCount * 3;
+
+  let lastStart = -1;
+  for (let i = 0; i < lines.length; i++) {
+    const t = lines[i].trim();
+    if (/^NORMAL MODES$/i.test(t) || /^\$normal_modes$/i.test(t)) {
+      lastStart = i;
+    }
+  }
+  if (lastStart === -1) return result;
+
+  const isIntHeaderLine = (s: string): number[] | null => {
+    const toks = s.split(/\s+/);
+    if (toks.length === 0 || toks.length > 12) return null;
+    if (!toks.every((tk) => /^\d+$/.test(tk))) return null;
+    const nums = toks.map((tk) => Number.parseInt(tk, 10));
+    for (let k = 1; k < nums.length; k++) {
+      if (nums[k] !== nums[k - 1] + 1) return null;
+    }
+    return nums;
+  };
+
+  const floatRe = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eEdD][+-]?\d+)?$/;
+  let i = lastStart + 1;
+  let seenBlocks = false;
+
+  while (i < lines.length) {
+    const t = lines[i].trim();
+    if (!t) {
+      i++;
+      continue;
+    }
+    if (
+      /^-{6,}$/.test(t) &&
+      seenBlocks &&
+      lines[i + 1] &&
+      !/^\d+(?:\s+\d+)*$/.test(lines[i + 1].trim())
+    ) {
+      break;
+    }
+    if (
+      seenBlocks &&
+      (/^(?:IR SPECTRUM|RAMAN SPECTRUM|THERMOCHEMISTRY|THE FOLLOWING|ORCA |\$(?!normal_modes))/i.test(t) ||
+        (/^[A-Z][A-Z\s]{6,}$/.test(t) && !/^NORMAL MODES$/i.test(t)))
+    ) {
+      break;
+    }
+
+    const colModes = isIntHeaderLine(t);
+    if (colModes) {
+      // Peek at next non-empty line to verify it starts row 0 with nCols floats (not another header)
+      let probe = i + 1;
+      while (probe < lines.length && !lines[probe].trim()) probe++;
+      const probeParts = (lines[probe]?.trim() ?? '').split(/\s+/);
+      if (
+        probeParts.length === colModes.length + 1 &&
+        /^\d+$/.test(probeParts[0]) &&
+        probeParts.slice(1).every((tk) => floatRe.test(tk))
+      ) {
+        seenBlocks = true;
+        const vecs = colModes.map(() =>
+          Array.from({ length: atomCount }, (): [number, number, number] => [0, 0, 0])
+        );
+        let r = probe;
+        let parsedRows = 0;
+        while (r < lines.length) {
+          const rl = lines[r].trim();
+          if (!rl) break;
+          const parts = rl.split(/\s+/);
+          if (
+            parts.length !== colModes.length + 1 ||
+            !/^\d+$/.test(parts[0]) ||
+            !parts.slice(1).every((tk) => floatRe.test(tk))
+          ) {
+            break;
+          }
+          const coordIdx = Number.parseInt(parts[0], 10);
+          if (coordIdx >= 0 && coordIdx < nCoord) {
+            const atomIdx = Math.floor(coordIdx / 3);
+            const axis = coordIdx % 3;
+            for (let k = 0; k < colModes.length; k++) {
+              vecs[k][atomIdx][axis] = parseFortranFloat(parts[1 + k]);
+            }
+            parsedRows++;
+          }
+          r++;
+        }
+        if (parsedRows > 0) {
+          colModes.forEach((modeIdx, k) => {
+            result.set(modeIdx, vecs[k]);
+          });
+          i = r;
+          continue;
+        }
+      }
+    }
+    i++;
+  }
+
+  return result;
+}
+
+/**
+ * Parses the last VIBRATIONAL FREQUENCIES, NORMAL MODES, and IR SPECTRUM tables
+ * from an ORCA 5/6 .out file. Supports both analytical `Freq` and numerical `NumFreq`.
+ */
+function parseOrcaFrequenciesFromOut(
+  lines: string[],
+  atomCount = 0
+): {
   frequencies: VibrationalMode[];
   hasHessian: boolean;
   freqMethod?: 'freq' | 'numfreq';
@@ -765,6 +890,15 @@ function parseOrcaFrequenciesFromOut(lines: string[]): {
       } else if (started && (t === '' || t.startsWith('The first') || t.startsWith('---'))) {
         break;
       }
+    }
+  }
+
+  const normalModeVecs =
+    atomCount > 0 ? parseOrcaNormalModesFromOut(lines, atomCount) : new Map();
+  for (const [modeIdx, disp] of normalModeVecs.entries()) {
+    const existing = modeMap.get(modeIdx);
+    if (existing) {
+      existing.displacements = disp;
     }
   }
 
@@ -2048,7 +2182,105 @@ export function inspectGbwBinary(buffer: ArrayBuffer, fileName: string): GbwInsp
 }
 
 /**
- * Smartly merges a newly loaded dataset (e.g., .cube / .molden / .json) into
+ * Parses ORCA .hess Hessian files ($atoms, $vibrational_frequencies, $normal_modes, $ir_spectrum).
+ */
+export function parseOrcaHess(text: string, fileName: string): MoleculeDataset {
+  const lines = text.split(/\r?\n/);
+  const atoms: Atom[] = [];
+  const modeMap = new Map<number, VibrationalMode>();
+
+  for (let i = 0; i < lines.length; i++) {
+    const t = lines[i].trim();
+    if (t === '$atoms') {
+      const n = Number.parseInt(lines[i + 1]?.trim() ?? '0', 10);
+      for (let k = 0; k < n && i + 2 + k < lines.length; k++) {
+        const p = lines[i + 2 + k].trim().split(/\s+/);
+        if (p.length >= 5) {
+          const el = getElementBySymbol(p[0]);
+          atoms.push({
+            index: k,
+            symbol: el.symbol,
+            atomicNumber: el.z,
+            x: parseFortranFloat(p[2]) * BOHR_TO_ANGSTROM,
+            y: parseFortranFloat(p[3]) * BOHR_TO_ANGSTROM,
+            z: parseFortranFloat(p[4]) * BOHR_TO_ANGSTROM,
+          });
+        }
+      }
+    } else if (t === '$vibrational_frequencies') {
+      const n = Number.parseInt(lines[i + 1]?.trim() ?? '0', 10);
+      for (let k = 0; k < n && i + 2 + k < lines.length; k++) {
+        const p = lines[i + 2 + k].trim().split(/\s+/);
+        if (p.length >= 2) {
+          const idx = Number.parseInt(p[0], 10);
+          const freq = parseFortranFloat(p[1]);
+          modeMap.set(idx, {
+            mode: idx,
+            freqCm1: freq,
+            isImaginary: freq < -0.01,
+            isZeroMode: Math.abs(freq) < 0.01,
+            eps: 0,
+            intensityKmMol: 0,
+            tSquared: 0,
+          });
+        }
+      }
+    } else if (t === '$ir_spectrum') {
+      const n = Number.parseInt(lines[i + 1]?.trim() ?? '0', 10);
+      for (let k = 0; k < n && i + 2 + k < lines.length; k++) {
+        const p = lines[i + 2 + k].trim().split(/\s+/);
+        const existing = modeMap.get(k);
+        if (existing && p.length >= 4) {
+          // ORCA .hess $ir_spectrum: freq  eps  Int  T^2  TX  TY  TZ  (or freq Int ...)
+          if (p.length >= 6) {
+            existing.eps = parseFortranFloat(p[1]);
+            existing.intensityKmMol = parseFortranFloat(p[2]);
+            existing.tSquared = parseFortranFloat(p[3]);
+          } else {
+            existing.intensityKmMol = parseFortranFloat(p[1]);
+          }
+        }
+      }
+    }
+  }
+
+  if (atoms.length === 0) {
+    throw new Error('В файле .hess не найдена секция $atoms.');
+  }
+
+  const normalModeVecs = parseOrcaNormalModesFromOut(lines, atoms.length);
+  for (const [modeIdx, disp] of normalModeVecs.entries()) {
+    const existing = modeMap.get(modeIdx);
+    if (existing) {
+      existing.displacements = disp;
+    }
+  }
+
+  const frequencies = Array.from(modeMap.values()).sort((a, b) => a.mode - b.mode);
+
+  return {
+    id: makeId('orca-hess'),
+    name: fileName.replace(/\.hess$/i, ''),
+    formula: computeHillFormula(atoms),
+    sourceFile: fileName,
+    sourceFormat: 'orca-out',
+    orcaVersion: 'ORCA .hess',
+    charge: 0,
+    multiplicity: 1,
+    isUnrestricted: false,
+    atoms,
+    bonds: inferBonds(atoms),
+    optimizationSteps: [{ step: 1, energyEh: null, atoms }],
+    orbitals: [],
+    hasHessian: frequencies.length > 0,
+    freqMethod: 'freq',
+    frequencies: frequencies.length > 0 ? frequencies : undefined,
+    warnings: [],
+  };
+}
+
+/**
+ * Smartly merges a newly loaded dataset (e.g., .cube / .molden / .json / .hess) into
  * an existing .out dataset when atom counts match, preserving dipole & opt trajectory.
  */
 export function mergeDatasetsIfCompatible(
@@ -2094,6 +2326,36 @@ export function mergeDatasetsIfCompatible(
         basisSet: incoming.basisSet,
         orbitals: incoming.orbitals.length > 0 ? incoming.orbitals : current.orbitals,
         warnings: [],
+      },
+    };
+  }
+
+  // Case 3: Incoming .hess -> attach/enrich frequencies & normal mode displacements on existing molecule
+  if (
+    incoming.sourceFile.toLowerCase().endsWith('.hess') &&
+    incoming.frequencies &&
+    incoming.frequencies.length > 0
+  ) {
+    const mergedFreqs = incoming.frequencies.map((m) => {
+      const prev = current.frequencies?.find((pm) => pm.mode === m.mode);
+      return prev
+        ? {
+            ...prev,
+            displacements: m.displacements ?? prev.displacements,
+            eps: m.eps || prev.eps,
+            intensityKmMol: m.intensityKmMol || prev.intensityKmMol,
+            tSquared: m.tSquared || prev.tSquared,
+          }
+        : m;
+    });
+    return {
+      merged: true,
+      dataset: {
+        ...current,
+        sourceFile: `${current.sourceFile} + ${incoming.sourceFile}`,
+        hasHessian: true,
+        freqMethod: current.freqMethod ?? 'freq',
+        frequencies: mergedFreqs,
       },
     };
   }
