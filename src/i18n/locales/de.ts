@@ -7,7 +7,7 @@ export const de: TranslationDict = {
   'nav.demos': 'Beispiele',
   'nav.emptyCanvas': 'Leere Fläche',
   'nav.settings': 'Einstellungen',
-  'nav.csharp': 'C#-Projekt',
+  'nav.guide': 'Anleitung',
   'nav.showInspector': 'Inspektor anzeigen (Taste H)',
   'nav.showInspectorAria': 'Inspektor anzeigen',
 
@@ -122,7 +122,6 @@ export const de: TranslationDict = {
   'toast.xyzSaved': '.xyz-Datei gespeichert (Schritt {step}).',
   'toast.molSaved': 'MDL-.mol-Datei gespeichert (Schritt {step}).',
   'toast.multiXyzSaved': 'Trajektorie ({count} Schritte) als .xyz gespeichert.',
-  'toast.csharpDownloaded': 'OrcaView-NET8-WPF.zip heruntergeladen.',
   'toast.freqCopied': '{count} Zeilen für Excel kopiert (Trennzeichen „{sep}“).',
   'toast.tableCopyFailed': 'Tabelle konnte nicht kopiert werden.',
   'toast.freqCsvSaved': 'Frequenztabelle als .csv gespeichert.',
@@ -453,13 +452,12 @@ export const de: TranslationDict = {
   'gbw.cmd4Desc': 'Fügen Sie diese Schlüsselwörter in Ihre .inp-Datei ein.',
   'gbw.downloadBat': 'Windows .bat herunterladen (Drag & Drop)',
 
-  // C# Export Modal
-  'cs.title': 'C#-Quellcode (.NET 8 + WPF)',
-  'cs.subtitle': 'Startfertige Lösung für Visual Studio 2022 / JetBrains Rider',
-  'cs.intro': 'Für eine eigenständige Windows-Entwicklung können Sie ein modulares Starterprojekt in C# 12 / .NET 8 (WPF + HelixToolkit) mit derselben Architektur herunterladen:',
-  'cs.buildHint': 'Kompilieren und starten mit einem Befehl:',
-  'cs.packing': 'Archiv wird erstellt…',
-  'cs.download': '.zip herunterladen (C# .NET 8)',
+  // Benutzerhandbuch & Über den Autor
+  'guide.modalTitle': 'OrcaView-Anleitung & Autor',
+  'guide.modalSubtitle': 'Vollständige Dokumentation in 5 Sprachen · BSD 3-Clause-Lizenz',
+  'guide.tabGuide': 'Anleitung',
+  'guide.tabAbout': 'Über den Autor',
+  'guide.tocTitle': 'Inhalt',
 
   'tab.charges': 'Ladungen',
   'tab.spins': 'Spins',

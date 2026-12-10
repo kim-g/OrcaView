@@ -5,7 +5,7 @@ export const en = {
   'nav.demos': 'Samples',
   'nav.emptyCanvas': 'Empty canvas',
   'nav.settings': 'Settings',
-  'nav.csharp': 'C# project',
+  'nav.guide': 'Guide',
   'nav.showInspector': 'Show inspector panel (key H)',
   'nav.showInspectorAria': 'Show inspector panel',
 
@@ -120,7 +120,6 @@ export const en = {
   'toast.xyzSaved': 'Saved .xyz file (step {step}).',
   'toast.molSaved': 'Saved MDL .mol file (step {step}).',
   'toast.multiXyzSaved': 'Trajectory ({count} steps) saved to .xyz.',
-  'toast.csharpDownloaded': 'OrcaView-NET8-WPF.zip downloaded.',
   'toast.freqCopied': 'Copied {count} rows for Excel (separator “{sep}”).',
   'toast.tableCopyFailed': 'Failed to copy table to clipboard.',
   'toast.freqCsvSaved': 'Frequency table saved to .csv.',
@@ -451,13 +450,12 @@ export const en = {
   'gbw.cmd4Desc': 'Add keywords to your .inp file so .out opens with 3D orbitals without conversion.',
   'gbw.downloadBat': 'Download Windows .bat (Drag & Drop)',
 
-  // C# Export Modal
-  'cs.title': 'C# Source Code (.NET 8 + WPF)',
-  'cs.subtitle': 'Ready-to-build solution for Visual Studio 2022 / JetBrains Rider',
-  'cs.intro': 'This app runs in the browser (TypeScript / WebGL), and for standalone Windows maintenance you can download a modular starter project in C# 12 / .NET 8 (WPF + HelixToolkit) with the same architecture:',
-  'cs.buildHint': 'Build & run with a single command:',
-  'cs.packing': 'Building archive…',
-  'cs.download': 'Download .zip (C# .NET 8)',
+  // Guide & About Author Modal
+  'guide.modalTitle': 'OrcaView User Guide & Author',
+  'guide.modalSubtitle': 'Complete documentation in 5 languages · BSD 3-Clause License',
+  'guide.tabGuide': 'User Guide',
+  'guide.tabAbout': 'About Author',
+  'guide.tocTitle': 'Contents',
 
   // Inspector tabs: Charges & Spins + Overview solvation
   'tab.charges': 'Charges',

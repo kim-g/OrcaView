@@ -7,7 +7,7 @@ export const zh: TranslationDict = {
   'nav.demos': '示例',
   'nav.emptyCanvas': '空白画布',
   'nav.settings': '设置',
-  'nav.csharp': 'C# 项目',
+  'nav.guide': '使用指南',
   'nav.showInspector': '显示侧边栏 (快捷键 H)',
   'nav.showInspectorAria': '显示侧边栏',
 
@@ -122,7 +122,6 @@ export const zh: TranslationDict = {
   'toast.xyzSaved': '已保存 .xyz 文件（第 {step} 步）。',
   'toast.molSaved': '已保存 MDL .mol 文件（第 {step} 步）。',
   'toast.multiXyzSaved': '已保存优化轨迹（共 {count} 步）为 .xyz。',
-  'toast.csharpDownloaded': '已下载 OrcaView-NET8-WPF.zip。',
   'toast.freqCopied': '已复制 {count} 行数据用于 Excel（小数符 “{sep}”）。',
   'toast.tableCopyFailed': '复制表格失败。',
   'toast.freqCsvSaved': '频率表已保存为 .csv。',
@@ -453,13 +452,12 @@ export const zh: TranslationDict = {
   'gbw.cmd4Desc': '在 .inp 输入行中添加关键词，无需转换即可渲染 3D 轨道。',
   'gbw.downloadBat': '下载 Windows .bat 脚本（拖放转换）',
 
-  // C# Export Modal
-  'cs.title': 'C# 源代码 (.NET 8 + WPF)',
-  'cs.subtitle': '适用于 Visual Studio 2022 / JetBrains Rider',
-  'cs.intro': '如需在 Windows 上独立维护桌面版，可下载采用相同架构的模块化 C# 12 / .NET 8 (WPF + HelixToolkit) 启动项目：',
-  'cs.buildHint': '一行命令即可编译运行：',
-  'cs.packing': '正在打包…',
-  'cs.download': '下载 .zip (C# .NET 8)',
+  // 使用指南与关于作者窗口
+  'guide.modalTitle': 'OrcaView 使用指南与作者信息',
+  'guide.modalSubtitle': '五国语言完整说明 · BSD 3-Clause 开源许可证',
+  'guide.tabGuide': '使用指南',
+  'guide.tabAbout': '关于作者',
+  'guide.tocTitle': '目录',
 
   'tab.charges': '电荷',
   'tab.spins': '自旋',

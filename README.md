@@ -14,6 +14,7 @@
 [![Vite](https://img.shields.io/badge/Vite-8-646CFF?style=flat-square&logo=vite&logoColor=white)](https://vite.dev/)
 [![i18n](https://img.shields.io/badge/Languages-EN%20%7C%20RU%20%7C%20DE%20%7C%20FR%20%7C%20ZH-6366F1?style=flat-square)](#-english)
 [![PWA](https://img.shields.io/badge/PWA-Offline%20Ready-059669?style=flat-square)](https://orca.kim-g.ru/)
+[![License](https://img.shields.io/badge/License-BSD_3--Clause-1D4ED8?style=flat-square)](LICENSE)
 
 **Language / Язык:** [English](#-english) · [Русский](#-русский)
 
@@ -50,7 +51,7 @@
 | **TD-DFT UV-Vis Spectra** | Automatic parsing of ORCA 6 (`0-1A -> 1-1A`) and ORCA 5 TD-DFT outputs (electric dipole with velocity dipole fallback), singlet/triplet `STATE N:` blocks, HOMO/LUMO orbital contribution matching (RKS & UKS), spin and `f_osc >= 0.001` filters, and interactive Gaussian-broadened spectrum viewer. |
 | **IR Frequencies & Hessian 3D Modes** | Vibrational frequency and `NORMAL MODES` / `.hess` parser with automatic **imaginary frequency alerts** (`< -50 cm⁻¹`), zero-mode tagging (`T/R`), **interactive 3D harmonic mode animation** (toggleable **Normalized** vs **Absolute `~1/√|ν|`** physical amplitude with scale slider), **static displacement arrows without animation** for publication figures, Gaussian IR spectrum plot, and publication export. |
 | **Geometry Optimization & ΔG** | Step-by-step optimization trajectory playback (**Play / Pause**, speed selector, scrubber), interactive SVG energy convergence chart, single-step or multi-frame export, plus a **Gibbs Free Energy Difference (`ΔG`)** tool in **Tools** that persists a `G₀ = 0` reference molecule in `localStorage` and reports `ΔG` in both **`Eh`** and **`eV`**. |
-| **i18n, Settings & C# Export** | Full 5-language UI (`en`, `ru`, `de`, `fr`, `zh`), dedicated **`EN pub.`** publication export toggle, persistent `localStorage` defaults, and a built-in **.NET 8 + WPF (C#)** starter project `.zip` exporter. |
+| **i18n, Guide & Settings** | Full 5-language UI (`en`, `ru`, `de`, `fr`, `zh`), built-in **structured 8-chapter User Guide & About Author** modal in all 5 languages, **`EN pub.`** publication export toggle, and persistent `localStorage` defaults. |
 
 ---
 
@@ -142,9 +143,9 @@
 │   │   ├── UvVisSpectrumModal.tsx # UV-Vis Gaussian spectrum viewer, peak maxima & export
 │   │   ├── SettingsModal.tsx     # Persistent default preferences & language settings
 │   │   ├── GbwHelperModal.tsx    # .gbw header inspector & conversion helper
-│   │   ├── CSharpExportModal.tsx # .NET 8 + WPF starter project exporter
+│   │   ├── GuideAboutModal.tsx   # Structured 5-language User Guide, About Author & BSD-3 notice
 │   │   └── PWAInstallButton.tsx  # Native PWA install prompt
-│   ├── i18n/                     # Localization provider & dictionaries (en, ru, de, fr, zh)
+│   ├── i18n/                     # Localization provider, dictionaries & guideContent.ts (en, ru, de, fr, zh)
 │   ├── quantum/
 │   │   ├── parsers.ts            # ORCA .out/.hess/.json/.molden/.cube/.xyz/.gbw parsers
 │   │   ├── vibrations.ts         # Normal-mode displacement scaling (~1/√|ν|) & Gibbs ΔG helpers
@@ -160,9 +161,9 @@
 │   │   ├── exporters.ts          # XYZ, MOL V2000, TSV, CSV (BOM), XLSX (write-excel-file)
 │   │   ├── freeTrackballControls.ts # Unlimited 360° quaternion camera controller with smooth inertia
 │   │   ├── populationXlsx.ts     # ExcelJS .xlsx exporter with embedded numbered molecule PNG
-│   │   ├── settings.ts           # localStorage persistence
-│   │   └── csharpExport.ts       # C# (.NET 8 + WPF) ZIP project generator
+│   │   └── settings.ts           # localStorage persistence (preferences & Gibbs ΔG reference)
 │   └── hooks/usePWAInstall.ts    # PWA install lifecycle hook
+├── LICENSE                       # BSD 3-Clause License
 ├── DEPLOY.md                     # Detailed GitHub Actions & hosting deployment guide
 ├── vite.config.ts                # Vite 8 + Tailwind CSS v4 + vite-plugin-pwa
 └── package.json
@@ -206,8 +207,17 @@ See **[DEPLOY.md](DEPLOY.md)** for full setup instructions.
 
 - **UI & Framework:** React 19, TypeScript, Tailwind CSS v4, Lucide Icons, Motion
 - **3D Engine:** Three.js (WebGL) + custom Web Worker GTO engine, Marching Tetrahedra & per-lobe transparent depth sorting
-- **Export & Packaging:** `exceljs` (OOXML `.xlsx` with embedded PNG snapshots), `write-excel-file` (OOXML `.xlsx` spectra tables), `jszip` (C# starter project `.zip`)
+- **Export:** `exceljs` (OOXML `.xlsx` with embedded PNG snapshots), `write-excel-file` (OOXML `.xlsx` spectra tables)
 - **Build & Offline PWA:** Vite 8, `vite-plugin-pwa` (Workbox auto-update service worker)
+
+---
+
+### About Author & License
+
+- **Author:** Grigory A. Kim — Junior Researcher, I. Ya. Postovsky Institute of Organic Synthesis, Ural Branch of the Russian Academy of Sciences
+- **ORCID:** [0000-0001-8814-5180](https://orcid.org/0000-0001-8814-5180)
+- **Contact:** [mail@kim-g.ru](mailto:mail@kim-g.ru)
+- **License:** [BSD 3-Clause License](LICENSE) (`BSD-3-Clause`)
 
 ---
 ---
@@ -237,7 +247,7 @@ See **[DEPLOY.md](DEPLOY.md)** for full setup instructions.
 | **UV-Vis спектры (TD-DFT)** | Парсер TD-DFT расчётов ORCA 6 (`0-1A -> 1-1A`) и ORCA 5 (электрический диполь с резервным переходом на скоростной), блоки `STATE N:` для синглетов и триплетов, сопоставление главных орбитальных вкладов HOMO/LUMO (RKS и UKS), фильтры по спину и `f_osc >= 0.001`, интерактивный график с гауссовым уширением. |
 | **ИК-частоты и 3D-колебания Гессиана** | Разбор колебательных частот и матрицы `NORMAL MODES` / `.hess` с **предупреждением о мнимых частотах** (`< -50 см⁻¹`), выделением нулевых мод (`T/R`), **интерактивной 3D-анимацией колебаний** по клику на частоту (переключатель **нормализованной** и **абсолютной физической `~1/√|ν|`** амплитуды с регулятором масштаба), **статическими 3D-стрелками смещения без анимации** для публикаций, ИК-спектром и экспортом таблиц. |
 | **Оптимизация геометрии и ΔG** | Покадровый просмотр траектории (**Play / Pause**, выбор скорости, ползунок шагов), интерактивный SVG-график сходимости энергии, экспорт отдельного шага или всей траектории, а также инструмент **разницы энергии Гиббса (`ΔG`)** во вкладке **«Инструменты»** (сохранение эталонной молекулы за `0` в браузере и расчёт `ΔG` в **`Eh`** и **`eV`** при загрузке следующих структур). |
-| **Языки, настройки и экспорт C#** | Поддержка 5 языков (`en`, `ru`, `de`, `fr`, `zh`), переключатель публикационного экспорта **`EN pub.`**, сохранение настроек по умолчанию в `localStorage` и генератор стартового проекта **.NET 8 + WPF (C#)** в `.zip`. |
+| **Языки, инструкция и настройки** | Поддержка 5 языков (`en`, `ru`, `de`, `fr`, `zh`), встроенная **подробная инструкция по 8 разделам и окно «Об авторе»** на всех пяти языках, переключатель публикационного экспорта **`EN pub.`** и сохранение настроек по умолчанию в `localStorage`. |
 
 ---
 
@@ -344,6 +354,15 @@ Workflow `.github/workflows/build-and-deploy.yml` запускается авт�
 
 ---
 
+### Об авторе и лицензия
+
+- **Автор:** Ким Григорий Андреевич, младший сотрудник Института органического синтеза им. И.Я.Постовского Уральского отделения Российской Академии Наук
+- **ORCID:** [0000-0001-8814-5180](https://orcid.org/0000-0001-8814-5180)
+- **E-mail для связи:** [mail@kim-g.ru](mailto:mail@kim-g.ru)
+- **Лицензия:** [BSD 3-Clause License](LICENSE) (`BSD-3-Clause`)
+
+---
+
 <div align="center">
-  <sub>Built for computational chemists working with ORCA 6.0+ · <a href="https://orca.kim-g.ru/">orca.kim-g.ru</a></sub>
+  <sub>Built for computational chemists working with ORCA 6.0+ · <a href="https://orca.kim-g.ru/">orca.kim-g.ru</a> · BSD 3-Clause</sub>
 </div>

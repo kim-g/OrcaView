@@ -7,7 +7,7 @@ export const ru: TranslationDict = {
   'nav.demos': 'Примеры',
   'nav.emptyCanvas': 'Пустой холст',
   'nav.settings': 'Настройки',
-  'nav.csharp': 'C# проект',
+  'nav.guide': 'Инструкция',
   'nav.showInspector': 'Показать панель инспектора (клавиша H)',
   'nav.showInspectorAria': 'Показать панель инспектора',
 
@@ -122,7 +122,6 @@ export const ru: TranslationDict = {
   'toast.xyzSaved': 'Сохранён файл .xyz (шаг {step}).',
   'toast.molSaved': 'Сохранён файл MDL .mol (шаг {step}).',
   'toast.multiXyzSaved': 'Траектория ({count} шагов) сохранена в .xyz.',
-  'toast.csharpDownloaded': 'Архив OrcaView-NET8-WPF.zip скачан.',
   'toast.freqCopied': 'Скопировано {count} строк для Excel (разделитель «{sep}»).',
   'toast.tableCopyFailed': 'Не удалось скопировать таблицу в буфер обмена.',
   'toast.freqCsvSaved': 'Таблица частот сохранена в .csv.',
@@ -453,13 +452,12 @@ export const ru: TranslationDict = {
   'gbw.cmd4Desc': 'Добавьте ключевые слова в строку ввода (.inp) — тогда .out откроется с 3D-орбиталями без конвертации.',
   'gbw.downloadBat': 'Скачать Windows .bat (Drag & Drop)',
 
-  // C# Export Modal
-  'cs.title': 'Исходный код на C# (.NET 8 + WPF)',
-  'cs.subtitle': 'Готовое решение для Visual Studio 2022 / JetBrains Rider',
-  'cs.intro': 'Среда запускает веб-приложение (TypeScript / WebGL), но для удобной самостоятельной поддержки на Windows вы можете скачать готовый модульный проект на C# 12 / .NET 8 (WPF + HelixToolkit) с той же архитектурой:',
-  'cs.buildHint': 'Сборка выполняется одной командой:',
-  'cs.packing': 'Сборка архива…',
-  'cs.download': 'Скачать .zip (C# .NET 8)',
+  // Модальное окно инструкции и раздела «Об авторе»
+  'guide.modalTitle': 'Инструкция и сведения об авторе',
+  'guide.modalSubtitle': 'Подробное руководство пользователя · Лицензия BSD 3-Clause',
+  'guide.tabGuide': 'Инструкция',
+  'guide.tabAbout': 'Об авторе',
+  'guide.tocTitle': 'Содержание',
 
   // Вкладки: Заряды и спины + растворитель в Обзоре
   'tab.charges': 'Заряды',

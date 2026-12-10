@@ -68,7 +68,7 @@ import { VibOverlayControls } from './components/VibOverlayControls';
 import { BottomDock } from './components/BottomDock';
 import { SettingsModal } from './components/SettingsModal';
 import { GbwHelperModal } from './components/GbwHelperModal';
-import { CSharpExportModal } from './components/CSharpExportModal';
+import { GuideAboutModal } from './components/GuideAboutModal';
 import { IrSpectrumModal } from './components/IrSpectrumModal';
 import { UvVisSpectrumModal } from './components/UvVisSpectrumModal';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
@@ -197,7 +197,7 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
   const [gbwModalOpen, setGbwModalOpen] = useState<boolean>(false);
   const [gbwInfo, setGbwInfo] = useState<GbwInspectionInfo | null>(null);
-  const [csharpOpen, setCsharpOpen] = useState<boolean>(false);
+  const [guideOpen, setGuideOpen] = useState<boolean>(false);
   const [spectrumModalOpen, setSpectrumModalOpen] = useState<boolean>(false);
   const [uvVisModalOpen, setUvVisModalOpen] = useState<boolean>(false);
   const [optPlaying, setOptPlaying] = useState<boolean>(false);
@@ -276,7 +276,7 @@ export default function App() {
         setDemoMenuOpen(false);
         setSettingsOpen(false);
         setGbwModalOpen(false);
-        setCsharpOpen(false);
+        setGuideOpen(false);
         setSpectrumModalOpen(false);
         setUvVisModalOpen(false);
       }
@@ -1017,10 +1017,10 @@ export default function App() {
 
           <button
             type="button"
-            onClick={() => setCsharpOpen(true)}
+            onClick={() => setGuideOpen(true)}
             className="hover:text-slate-900 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
-            {t('nav.csharp')}
+            {t('nav.guide')}
           </button>
         </nav>
 
@@ -1282,10 +1282,9 @@ export default function App() {
         onClose={() => setGbwModalOpen(false)}
       />
 
-      <CSharpExportModal
-        open={csharpOpen}
-        onClose={() => setCsharpOpen(false)}
-        onDownloaded={() => pushToast(t('toast.csharpDownloaded'), 'success')}
+      <GuideAboutModal
+        open={guideOpen}
+        onClose={() => setGuideOpen(false)}
       />
 
       {dataset && dataset.frequencies && dataset.frequencies.length > 0 && (
