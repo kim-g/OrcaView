@@ -27,6 +27,7 @@ import {
   GibbsReference,
   GridResolution,
   HARTREE_TO_EV,
+  InspectorTabId,
   MolecularOrbital,
   MoleculeDataset,
   ORBITAL_PALETTES,
@@ -54,14 +55,7 @@ import { PopulationsTab } from './PopulationsTab';
 import { localizeDemoName, localizePaletteName, useI18n } from '../i18n';
 import { ExportLangChip } from './LanguageSwitcher';
 
-export type InspectorTab =
-  | 'overview'
-  | 'orbitals'
-  | 'charges'
-  | 'spins'
-  | 'frequencies'
-  | 'uvvis'
-  | 'tools';
+export type InspectorTab = InspectorTabId;
 
 export function hasAtomicPopulations(
   dataset: MoleculeDataset | null,

@@ -48,7 +48,7 @@ const enBundle: GuideLocaleBundle = {
       summary: 'Local browser processing with automatic multi-file merging.',
       paragraphs: [
         'OrcaView parses ORCA 4, 5, and 6.0+ output files 100% locally in your browser. No molecular coordinates or wavefunctions ever leave your computer.',
-        'Drag and drop one or several files onto the 3D canvas or click "Open file" in the top bar. If you open an ORCA .out file first and then drop a matching .json (orca_2json), .molden, or .hess file, OrcaView automatically merges orbital coefficients or normal-mode vectors into the active molecule.',
+        'Drag and drop one or several files onto the 3D canvas or click "Open file" in the top bar. Each new compound opens in its own tab below the header without closing previous ones; if you drop a matching .json (orca_2json), .molden, or .hess onto an open .out tab, it merges automatically into the active molecule. You can disable tabs in Settings ("for weak systems") to keep only one molecule in memory.',
       ],
       tableTitle: 'Supported Formats',
       tableRows: [
@@ -194,7 +194,7 @@ const ruBundle: GuideLocaleBundle = {
       summary: 'Полностью локальная обработка в браузере и автообъединение файлов.',
       paragraphs: [
         'OrcaView разбирает расчёты ORCA 4, 5 и 6.0+ полностью локально в вашем браузере — координаты, орбитали и спектры никогда не отправляются на сервер.',
-        'Перетащите один или несколько файлов на 3D-сцену либо нажмите «Открыть файл» в верхней панели. Если при открытом .out дополнительно перетащить .json (orca_2json), .molden или .hess от той же структуры, данные автоматически объединятся.',
+        'Перетащите один или несколько файлов на 3D-сцену либо нажмите «Открыть файл» в верхней панели. Каждое новое соединение открывается в отдельной вкладке под шапкой, не закрывая предыдущие; если при активной вкладке .out перетащить подходящий .json (orca_2json), .molden или .hess, данные автоматически объединятся. При необходимости вкладки можно отключить в «Настройках» (режим для слабых систем).',
       ],
       tableTitle: 'Поддерживаемые форматы',
       tableRows: [
@@ -340,7 +340,7 @@ const deBundle: GuideLocaleBundle = {
       summary: '100 % lokale Verarbeitung im Browser mit automatischer Datenzusammenführung.',
       paragraphs: [
         'OrcaView liest ORCA-4-, 5- und 6.0+-Dateien vollständig lokal im Browser aus — keine Koordinaten oder Wellenfunktionen werden hochgeladen.',
-        'Ziehen Sie eine oder mehrere Dateien auf die 3D-Szene oder klicken Sie auf „Datei öffnen“. Wenn bei geöffnetem .out eine passende .json- (orca_2json), .molden- oder .hess-Datei geladen wird, werden die Daten automatisch zusammengeführt.',
+        'Ziehen Sie eine oder mehrere Dateien auf die 3D-Szene oder klicken Sie auf „Datei öffnen“. Jede neue Verbindung öffnet sich in einem eigenen Tab unter der Kopfleiste, ohne vorherige zu schließen; passende .json- (orca_2json), .molden- oder .hess-Dateien werden automatisch in den aktiven Tab integriert. In den Einstellungen lassen sich Tabs für schwache Systeme deaktivieren.',
       ],
       tableTitle: 'Unterstützte Formate',
       tableRows: [
@@ -486,7 +486,7 @@ const frBundle: GuideLocaleBundle = {
       summary: 'Traitement 100 % local dans le navigateur et fusion automatique des fichiers.',
       paragraphs: [
         'OrcaView analyse les sorties ORCA 4, 5 et 6.0+ entièrement en local dans votre navigateur, sans aucun envoi vers un serveur.',
-        'Glissez-déposez un ou plusieurs fichiers sur la scène 3D ou cliquez sur « Ouvrir ». Si un fichier .out est déjà ouvert, le dépôt d’un .json (orca_2json), .molden ou .hess fusionne automatiquement les données manquantes.',
+        'Glissez-déposez un ou plusieurs fichiers sur la scène 3D ou cliquez sur « Ouvrir ». Chaque nouveau composé s’ouvre dans un onglet dédié sous l’en-tête sans fermer les précédents ; le dépôt d’un .json (orca_2json), .molden ou .hess compatible fusionne automatiquement avec l’onglet actif. Les onglets peuvent être désactivés dans les Paramètres (pour systèmes modestes).',
       ],
       tableTitle: 'Formats pris en charge',
       tableRows: [
@@ -632,7 +632,7 @@ const zhBundle: GuideLocaleBundle = {
       summary: '100% 浏览器本地离线解析，支持多文件自动合并。',
       paragraphs: [
         'OrcaView 完全在您的浏览器本地解析 ORCA 4、5 与 6.0+ 输出文件，所有分子坐标、波函数和光谱均不会上传至服务器。',
-        '直接将文件拖入 3D 画布，或点击顶部“打开文件”。当已打开 .out 时，继续拖入同一分子的 .json (orca_2json)、.molden 或 .hess，程序会自动补全轨道系数或振动简正模式向量。',
+        '直接将文件拖入 3D 画布，或点击顶部“打开文件”。每个新分子都会在顶部标签栏中以新标签页打开，不会关闭之前的化合物；当在激活的 .out 标签页下继续拖入兼容的 .json (orca_2json)、.molden 或 .hess 时，数据会自动合并。低配置设备可在“设置”中禁用标签页以节省内存。',
       ],
       tableTitle: '支持的文件格式',
       tableRows: [

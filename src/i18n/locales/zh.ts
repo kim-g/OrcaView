@@ -543,4 +543,12 @@ export const zh: TranslationDict = {
   'orbitalCalc.readyStatus': 'MO #{index} ({role}) · {ev} eV · 网格就绪',
   'orbitalCalc.cubeStatus': '已加载 .cube 体积网格',
   'orbitalCalc.missingStatus': '缺少 MO 系数矩阵 (!PrintBasis !PrintMOs, .json 或 .molden)',
+
+  'tabs.barAria': '已打开的分子标签页',
+  'tabs.closeTab': '关闭标签页',
+  'tabs.addFile': '在新标签页中打开其他化合物',
+  'tabs.count': '已打开 {count} 个',
+  'settings.disableTabs': '禁用标签页（适用于低配置设备）',
+  'settings.disableTabsDesc': '单窗口模式：打开新分子时替换当前分子以节省内存。',
+  'toast.tabsCollapsed': '已禁用标签页——已关闭后台分子以释放内存。',
 };

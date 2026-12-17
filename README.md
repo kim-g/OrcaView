@@ -51,6 +51,7 @@
 | **TD-DFT UV-Vis Spectra** | Automatic parsing of ORCA 6 (`0-1A -> 1-1A`) and ORCA 5 TD-DFT outputs (electric dipole with velocity dipole fallback), singlet/triplet `STATE N:` blocks, HOMO/LUMO orbital contribution matching (RKS & UKS), spin and `f_osc >= 0.001` filters, and interactive Gaussian-broadened spectrum viewer. |
 | **IR Frequencies & Hessian 3D Modes** | Vibrational frequency and `NORMAL MODES` / `.hess` parser with automatic **imaginary frequency alerts** (`< -50 cm⁻¹`), zero-mode tagging (`T/R`), **interactive 3D harmonic mode animation** (toggleable **Normalized** vs **Absolute `~1/√|ν|`** physical amplitude with scale slider), **static displacement arrows without animation** for publication figures, Gaussian IR spectrum plot, and publication export. |
 | **Geometry Optimization & ΔG** | Step-by-step optimization trajectory playback (**Play / Pause**, speed selector, scrubber), interactive SVG energy convergence chart, single-step or multi-frame export, plus a **Gibbs Free Energy Difference (`ΔG`)** tool in **Tools** that persists a `G₀ = 0` reference molecule in `localStorage` and reports `ΔG` in both **`Eh`** and **`eV`**. |
+| **Multi-Molecule Tabs & Weak-System Mode** | Dedicated tab bar below the header keeps every opened compound accessible side-by-side (remembering each tab's MO, optimization step, and Hessian vibration state) while automatically merging compatible `.json`/`.molden`/`.hess` files into the active tab. Includes a **Disable molecule tabs (for weak systems)** option in **Settings** for low-RAM devices. |
 | **i18n, Guide & Settings** | Full 5-language UI (`en`, `ru`, `de`, `fr`, `zh`), built-in **structured 8-chapter User Guide & About Author** modal in all 5 languages, **`EN pub.`** publication export toggle, and persistent `localStorage` defaults. |
 
 ---
@@ -129,6 +130,7 @@
 ├── src/
 │   ├── components/
 │   │   ├── MoleculeViewport.tsx  # Three.js 3D viewer, per-lobe MOs, charge/spin overlays, roll & numbered PNG capture
+│   │   ├── MoleculeTabBar.tsx    # Multi-compound tab bar below header (+ open, close, active state sync)
 │   │   ├── MoleculeNavPad.tsx    # Collapsible right-side control panel (2 D-pads + CW/CCW roll)
 │   │   ├── InspectorPanel.tsx    # Adaptive multi-row conditional tab inspector (Overview → … → Tools)
 │   │   ├── PopulationsTab.tsx    # Mulliken / Loewdin charges & spins tabs with 3D overlay & XLSX export
@@ -247,6 +249,7 @@ See **[DEPLOY.md](DEPLOY.md)** for full setup instructions.
 | **UV-Vis спектры (TD-DFT)** | Парсер TD-DFT расчётов ORCA 6 (`0-1A -> 1-1A`) и ORCA 5 (электрический диполь с резервным переходом на скоростной), блоки `STATE N:` для синглетов и триплетов, сопоставление главных орбитальных вкладов HOMO/LUMO (RKS и UKS), фильтры по спину и `f_osc >= 0.001`, интерактивный график с гауссовым уширением. |
 | **ИК-частоты и 3D-колебания Гессиана** | Разбор колебательных частот и матрицы `NORMAL MODES` / `.hess` с **предупреждением о мнимых частотах** (`< -50 см⁻¹`), выделением нулевых мод (`T/R`), **интерактивной 3D-анимацией колебаний** по клику на частоту (переключатель **нормализованной** и **абсолютной физической `~1/√|ν|`** амплитуды с регулятором масштаба), **статическими 3D-стрелками смещения без анимации** для публикаций, ИК-спектром и экспортом таблиц. |
 | **Оптимизация геометрии и ΔG** | Покадровый просмотр траектории (**Play / Pause**, выбор скорости, ползунок шагов), интерактивный SVG-график сходимости энергии, экспорт отдельного шага или всей траектории, а также инструмент **разницы энергии Гиббса (`ΔG`)** во вкладке **«Инструменты»** (сохранение эталонной молекулы за `0` в браузере и расчёт `ΔG` в **`Eh`** и **`eV`** при загрузке следующих структур). |
+| **Система вкладок и режим для слабых систем** | Панель вкладок под верхней шапкой позволяет открывать несколько соединений одновременно без закрытия предыдущих (сохраняя для каждой вкладки выбранную МО, шаг оптимизации и колебания Гессиана), при этом совместимые `.json`, `.molden` и `.hess` автоматически дополняют активную вкладку. В настройках предусмотрена опция **«Отключить вкладки (для слабых систем)»** для экономии оперативной памяти. |
 | **Языки, инструкция и настройки** | Поддержка 5 языков (`en`, `ru`, `de`, `fr`, `zh`), встроенная **подробная инструкция по 8 разделам и окно «Об авторе»** на всех пяти языках, переключатель публикационного экспорта **`EN pub.`** и сохранение настроек по умолчанию в `localStorage`. |
 
 ---

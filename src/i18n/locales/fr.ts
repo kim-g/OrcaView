@@ -543,4 +543,12 @@ export const fr: TranslationDict = {
   'orbitalCalc.readyStatus': 'OM #{index} ({role}) · {ev} eV · grille prête',
   'orbitalCalc.cubeStatus': 'Grille volumétrique .cube précalculée',
   'orbitalCalc.missingStatus': 'Aucun coefficient OM (!PrintBasis !PrintMOs, .json ou .molden)',
+
+  'tabs.barAria': 'Onglets de molécules ouverts',
+  'tabs.closeTab': 'Fermer l’onglet',
+  'tabs.addFile': 'Ouvrir un autre composé dans un nouvel onglet',
+  'tabs.count': '{count} ouvert(s)',
+  'settings.disableTabs': 'Désactiver les onglets (pour systèmes modestes)',
+  'settings.disableTabsDesc': 'Mode fenêtre unique : remplace la molécule active pour économiser la mémoire.',
+  'toast.tabsCollapsed': 'Onglets désactivés — les molécules en arrière-plan ont été fermées.',
 };

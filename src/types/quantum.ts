@@ -259,14 +259,38 @@ export const ORBITAL_PALETTES: OrbitalPalette[] = [
   { id: 'mono-print', name: 'Монохром (Ч/Б печать)', positive: '#334155', negative: '#94A3B8' },
 ];
 
+export type InspectorTabId =
+  | 'overview'
+  | 'orbitals'
+  | 'charges'
+  | 'spins'
+  | 'frequencies'
+  | 'uvvis'
+  | 'tools';
+
+export interface MoleculeTabSession {
+  id: string;
+  dataset: MoleculeDataset;
+  optStepIndex: number;
+  activeSpin: SpinType;
+  selectedOrbitalKey: string | null;
+  showOrbital: boolean;
+  selectedVibModeIndex: number | null;
+  vibPlaying: boolean;
+  vibAmplitudeMode: VibrationAmplitudeMode;
+  vibScale: number;
+  vibStaticArrows: boolean;
+}
+
 export interface AppSettings {
   version: number;
   // Language & publication export
   language: LanguageSetting;
   exportLanguage: ExportLanguage;
-  // Startup
+  // Startup & Workspace
   startupMode: StartupMode;
   autoRenderHomo: boolean;
+  enableTabs: boolean;
   // Molecule & 3D scene
   moleculeStyle: MoleculeStyle;
   showAtomLabels: boolean;

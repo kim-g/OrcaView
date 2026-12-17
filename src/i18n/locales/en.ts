@@ -548,6 +548,15 @@ export const en = {
   'orbitalCalc.readyStatus': 'MO #{index} ({role}) · {ev} eV · grid ready',
   'orbitalCalc.cubeStatus': 'Precomputed volumetric .cube grid',
   'orbitalCalc.missingStatus': 'No MO coefficients in this file (!PrintBasis !PrintMOs, .json, or .molden)',
+
+  // Multi-molecule workspace tabs & low-spec toggle
+  'tabs.barAria': 'Open molecule tabs',
+  'tabs.closeTab': 'Close tab',
+  'tabs.addFile': 'Open another compound in a new tab',
+  'tabs.count': '{count} open',
+  'settings.disableTabs': 'Disable molecule tabs (for weak systems)',
+  'settings.disableTabsDesc': 'Single-window mode: replaces the active molecule on open to reduce memory usage.',
+  'toast.tabsCollapsed': 'Tabs disabled — background molecules closed to free memory.',
 } as const;
 
 export type TranslationKey = keyof typeof en;

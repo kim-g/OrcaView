@@ -13,6 +13,7 @@ import {
   MolecularOrbital,
   MoleculeDataset,
   MoleculeStyle,
+  MoleculeTabSession,
   OrbitalRenderMode,
   ScreenshotBackground,
   SecondaryEnergyUnit,
@@ -66,6 +67,7 @@ import {
 import { MoleculeNavPad } from './components/MoleculeNavPad';
 import { VibOverlayControls } from './components/VibOverlayControls';
 import { BottomDock } from './components/BottomDock';
+import { MoleculeTabBar } from './components/MoleculeTabBar';
 import { SettingsModal } from './components/SettingsModal';
 import { GbwHelperModal } from './components/GbwHelperModal';
 import { GuideAboutModal } from './components/GuideAboutModal';
@@ -87,6 +89,37 @@ interface ToastState {
   id: number;
   text: string;
   tone: 'info' | 'success' | 'error';
+}
+
+function getDefaultOrbitalKey(ds: MoleculeDataset, autoRenderHomo: boolean): string | null {
+  const cubeMo = ds.orbitals.find((o) => !!o.cubeGrid);
+  if (cubeMo && autoRenderHomo) {
+    return `${cubeMo.spin}-${cubeMo.index}`;
+  }
+  const frontier = computeFrontierOrbitals(ds.orbitals, 'alpha');
+  if (autoRenderHomo && frontier.homo && ds.basisSet && frontier.homo.coefficients) {
+    return `${frontier.homo.spin}-${frontier.homo.index}`;
+  }
+  if (ds.orbitals.length > 0) {
+    return frontier.homo ? `${frontier.homo.spin}-${frontier.homo.index}` : null;
+  }
+  return null;
+}
+
+function createTabSession(ds: MoleculeDataset, autoRenderHomo: boolean): MoleculeTabSession {
+  return {
+    id: `tab-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    dataset: ds,
+    optStepIndex: Math.max(0, ds.optimizationSteps.length - 1),
+    activeSpin: 'alpha',
+    selectedOrbitalKey: getDefaultOrbitalKey(ds, autoRenderHomo),
+    showOrbital: true,
+    selectedVibModeIndex: null,
+    vibPlaying: false,
+    vibAmplitudeMode: 'normalized',
+    vibScale: 1.0,
+    vibStaticArrows: false,
+  };
 }
 
 export default function App() {
@@ -172,19 +205,62 @@ export default function App() {
     savedSettings.screenshotScale
   );
 
-  // Dataset & orbital state (honors startupMode === 'empty' vs demo)
-  const [dataset, setDataset] = useState<MoleculeDataset | null>(() => {
-    if (savedSettings.startupMode === 'empty') return null;
-    return getDemoDataset(savedSettings.startupMode);
-  });
-  const [optStepIndex, setOptStepIndex] = useState<number>(() => {
-    if (savedSettings.startupMode === 'empty') return 0;
+  // Multi-tab molecule workspace (or single-tab when enableTabs === false for weak systems)
+  const [initialWorkspace] = useState<{
+    tabs: MoleculeTabSession[];
+    activeTabId: string | null;
+  }>(() => {
+    if (savedSettings.startupMode === 'empty') {
+      return { tabs: [], activeTabId: null };
+    }
     const d = getDemoDataset(savedSettings.startupMode);
-    return Math.max(0, d.optimizationSteps.length - 1);
+    const first = createTabSession(d, savedSettings.autoRenderHomo);
+    return { tabs: [first], activeTabId: first.id };
   });
-  const [activeSpin, setActiveSpin] = useState<SpinType>('alpha');
-  const [selectedOrbitalKey, setSelectedOrbitalKey] = useState<string | null>(null);
-  const [showOrbital, setShowOrbital] = useState<boolean>(true);
+  const [tabs, setTabs] = useState<MoleculeTabSession[]>(initialWorkspace.tabs);
+  const [activeTabId, setActiveTabId] = useState<string | null>(initialWorkspace.activeTabId);
+
+  const tabsRef = useRef<MoleculeTabSession[]>(tabs);
+  const activeTabIdRef = useRef<string | null>(activeTabId);
+  const enableTabsRef = useRef<boolean>(savedSettings.enableTabs);
+  const autoRenderHomoRef = useRef<boolean>(savedSettings.autoRenderHomo);
+
+  useEffect(() => {
+    tabsRef.current = tabs;
+  }, [tabs]);
+  useEffect(() => {
+    activeTabIdRef.current = activeTabId;
+  }, [activeTabId]);
+  useEffect(() => {
+    enableTabsRef.current = savedSettings.enableTabs;
+    autoRenderHomoRef.current = savedSettings.autoRenderHomo;
+  }, [savedSettings.enableTabs, savedSettings.autoRenderHomo]);
+
+  const activeTab = useMemo(
+    () => tabs.find((tab) => tab.id === activeTabId) ?? null,
+    [tabs, activeTabId]
+  );
+
+  const dataset = activeTab?.dataset ?? null;
+  const optStepIndex = activeTab?.optStepIndex ?? 0;
+  const activeSpin = activeTab?.activeSpin ?? 'alpha';
+  const selectedOrbitalKey = activeTab?.selectedOrbitalKey ?? null;
+  const showOrbital = activeTab?.showOrbital ?? true;
+  const selectedVibModeIndex = activeTab?.selectedVibModeIndex ?? null;
+  const vibPlaying = activeTab?.vibPlaying ?? false;
+  const vibAmplitudeMode = activeTab?.vibAmplitudeMode ?? 'normalized';
+  const vibScale = activeTab?.vibScale ?? 1.0;
+  const vibStaticArrows = activeTab?.vibStaticArrows ?? false;
+
+  const updateActiveTab = useCallback(
+    (updater: (tab: MoleculeTabSession) => MoleculeTabSession) => {
+      const targetId = activeTabIdRef.current;
+      if (!targetId) return;
+      setTabs((prev) => prev.map((tab) => (tab.id === targetId ? updater(tab) : tab)));
+    },
+    []
+  );
+
   const [orbitalGrid, setOrbitalGrid] = useState<VolumetricGrid | null>(null);
   const [isComputingOrbital, setIsComputingOrbital] = useState<boolean>(false);
   const [isoStats, setIsoStats] = useState<{ triangles: number; extractMs: number } | null>(null);
@@ -208,13 +284,6 @@ export default function App() {
   const [atomOverlayColorMap, setAtomOverlayColorMap] = useState<boolean>(false);
   const [isExporting, setIsExporting] = useState<boolean>(false);
   const [toast, setToast] = useState<ToastState | null>(null);
-
-  // Hessian normal-mode animation & static publication vectors
-  const [selectedVibModeIndex, setSelectedVibModeIndex] = useState<number | null>(null);
-  const [vibPlaying, setVibPlaying] = useState<boolean>(false);
-  const [vibAmplitudeMode, setVibAmplitudeMode] = useState<VibrationAmplitudeMode>('normalized');
-  const [vibScale, setVibScale] = useState<number>(1.0);
-  const [vibStaticArrows, setVibStaticArrows] = useState<boolean>(false);
 
   // Persisted Gibbs free energy reference (G₀)
   const [gibbsRef, setGibbsRef] = useState<GibbsReference | null>(() => loadGibbsReference());
@@ -291,10 +360,13 @@ export default function App() {
     const total = dataset.optimizationSteps.length;
     const intervalMs = Math.round(700 / optSpeed);
     const id = window.setInterval(() => {
-      setOptStepIndex((prev) => (prev + 1) % total);
+      updateActiveTab((tab) => ({
+        ...tab,
+        optStepIndex: (tab.optStepIndex + 1) % total,
+      }));
     }, intervalMs);
     return () => window.clearInterval(id);
-  }, [optPlaying, optSpeed, dataset]);
+  }, [optPlaying, optSpeed, dataset, updateActiveTab]);
 
   // Active atoms/bonds (respecting optimization trajectory step)
   const activeAtoms = useMemo(() => {
@@ -310,43 +382,6 @@ export default function App() {
     }
     return inferBonds(activeAtoms);
   }, [dataset, optStepIndex, activeAtoms]);
-
-  // Select default orbital (HOMO or first cube) whenever a new dataset loads
-  useEffect(() => {
-    if (!dataset) {
-      setSelectedOrbitalKey(null);
-      setOrbitalGrid(null);
-      setIsoStats(null);
-      setSelectedAtoms([]);
-      return;
-    }
-
-    setOptPlaying(false);
-    setOptStepIndex(Math.max(0, dataset.optimizationSteps.length - 1));
-    setActiveSpin('alpha');
-    setSelectedAtoms([]);
-
-    const cubeMo = dataset.orbitals.find((o) => !!o.cubeGrid);
-    if (cubeMo && savedSettings.autoRenderHomo) {
-      setSelectedOrbitalKey(`${cubeMo.spin}-${cubeMo.index}`);
-      setShowOrbital(true);
-      return;
-    }
-
-    const frontier = computeFrontierOrbitals(dataset.orbitals, 'alpha');
-    if (savedSettings.autoRenderHomo && frontier.homo && dataset.basisSet && frontier.homo.coefficients) {
-      setSelectedOrbitalKey(`${frontier.homo.spin}-${frontier.homo.index}`);
-      setShowOrbital(true);
-    } else if (dataset.orbitals.length > 0) {
-      setSelectedOrbitalKey(frontier.homo ? `${frontier.homo.spin}-${frontier.homo.index}` : null);
-      setOrbitalGrid(null);
-    } else {
-      setSelectedOrbitalKey(null);
-      setOrbitalGrid(null);
-    }
-    // Only trigger when dataset identity changes
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dataset?.id, dataset?.orbitals.length, dataset?.basisSet]);
 
   // Currently selected orbital object
   const selectedOrbital = useMemo<MolecularOrbital | null>(() => {
@@ -450,6 +485,7 @@ export default function App() {
       exportLanguage,
       startupMode: savedSettings.startupMode,
       autoRenderHomo: savedSettings.autoRenderHomo,
+      enableTabs: savedSettings.enableTabs,
       moleculeStyle,
       showAtomLabels,
       labelFixedSize,
@@ -483,6 +519,7 @@ export default function App() {
       exportLanguage,
       savedSettings.startupMode,
       savedSettings.autoRenderHomo,
+      savedSettings.enableTabs,
       moleculeStyle,
       showAtomLabels,
       labelFixedSize,
@@ -519,8 +556,36 @@ export default function App() {
     setLanguageSetting(next.language);
     setExportLanguage(next.exportLanguage);
     if (applyImmediately) applySettingsToLive(next);
+
     const nextLoc = resolveLocale(next.language);
-    pushToast(translate(nextLoc, 'toast.settingsSaved'), 'success');
+    let collapsedCount = 0;
+
+    if (!next.enableTabs) {
+      const currentTabs = tabsRef.current;
+      const keepId = activeTabIdRef.current;
+      const kept = currentTabs.find((tab) => tab.id === keepId) ?? currentTabs[0] ?? null;
+      collapsedCount = Math.max(0, currentTabs.length - (kept ? 1 : 0));
+
+      for (const tab of currentTabs) {
+        if (!kept || (tab.id !== kept.id && tab.dataset.id !== kept.dataset.id)) {
+          orbitalEngine.evictCacheByPrefix(`${tab.dataset.id}:`);
+        }
+      }
+
+      const nextTabs = kept ? [kept] : [];
+      const nextActiveId = kept ? kept.id : null;
+      tabsRef.current = nextTabs;
+      activeTabIdRef.current = nextActiveId;
+      setTabs(nextTabs);
+      setActiveTabId(nextActiveId);
+    }
+
+    pushToast(
+      collapsedCount > 0
+        ? translate(nextLoc, 'toast.tabsCollapsed')
+        : translate(nextLoc, 'toast.settingsSaved'),
+      collapsedCount > 0 ? 'info' : 'success'
+    );
   };
 
   const handleSaveCurrentAsDefaults = () => {
@@ -529,10 +594,14 @@ export default function App() {
     pushToast(t('toast.defaultsSaved'), 'success');
   };
 
-  // File loading & parsing (.out, .gbw, .json, .molden, .cube, .xyz)
+  // File loading & parsing (.out, .gbw, .json, .molden, .cube, .xyz, .hess)
   const handleFiles = useCallback(
     async (files: FileList) => {
-      let workingDataset = dataset;
+      let workingTabs = [...tabsRef.current];
+      let workingActiveId = activeTabIdRef.current;
+      const useTabs = enableTabsRef.current;
+      const autoHomo = autoRenderHomoRef.current;
+
       for (const file of Array.from(files)) {
         const lower = file.name.toLowerCase();
         try {
@@ -548,7 +617,11 @@ export default function App() {
           let parsed: MoleculeDataset;
           if (lower.endsWith('.json')) {
             parsed = parseOrcaJson(text, file.name);
-          } else if (lower.endsWith('.molden') || lower.endsWith('.molden.input') || lower.endsWith('.mkl')) {
+          } else if (
+            lower.endsWith('.molden') ||
+            lower.endsWith('.molden.input') ||
+            lower.endsWith('.mkl')
+          ) {
             parsed = parseMolden(text, file.name);
           } else if (lower.endsWith('.cube') || lower.endsWith('.cub')) {
             parsed = parseCube(text, file.name);
@@ -560,15 +633,51 @@ export default function App() {
             parsed = parseOrcaOut(text, file.name);
           }
 
-          const { dataset: finalDs, merged } = mergeDatasetsIfCompatible(workingDataset, parsed);
-          workingDataset = finalDs;
-          setDataset(finalDs);
-          if (!merged) {
+          const activeIdx = workingTabs.findIndex((tab) => tab.id === workingActiveId);
+          const activeSession = activeIdx >= 0 ? workingTabs[activeIdx] : null;
+          const { dataset: finalDs, merged } = mergeDatasetsIfCompatible(
+            activeSession?.dataset ?? null,
+            parsed
+          );
+
+          if (merged && activeSession) {
+            const nextOrbKey =
+              parsed.sourceFormat === 'cube' && finalDs.orbitals.length > 0
+                ? `${finalDs.orbitals[finalDs.orbitals.length - 1].spin}-${
+                    finalDs.orbitals[finalDs.orbitals.length - 1].index
+                  }`
+                : activeSession.selectedOrbitalKey ?? getDefaultOrbitalKey(finalDs, autoHomo);
+            const updatedSession: MoleculeTabSession = {
+              ...activeSession,
+              dataset: finalDs,
+              selectedOrbitalKey: nextOrbKey,
+              showOrbital: parsed.sourceFormat === 'cube' ? true : activeSession.showOrbital,
+            };
+            workingTabs = workingTabs.map((tab, idx) =>
+              idx === activeIdx ? updatedSession : tab
+            );
+          } else {
+            const newSession = createTabSession(finalDs, autoHomo);
+            if (useTabs) {
+              workingTabs = [...workingTabs, newSession];
+            } else {
+              for (const oldTab of workingTabs) {
+                if (oldTab.dataset.id !== finalDs.id) {
+                  orbitalEngine.evictCacheByPrefix(`${oldTab.dataset.id}:`);
+                }
+              }
+              workingTabs = [newSession];
+            }
+            workingActiveId = newSession.id;
+            setOptPlaying(false);
+            setSelectedAtoms([]);
             setInspectorTab('overview');
-            setSelectedVibModeIndex(null);
-            setVibPlaying(false);
-            setVibStaticArrows(false);
           }
+
+          tabsRef.current = workingTabs;
+          activeTabIdRef.current = workingActiveId;
+          setTabs(workingTabs);
+          setActiveTabId(workingActiveId);
 
           const severeImag = (finalDs.frequencies ?? []).filter((m) => m.freqCm1 < -50);
           if (severeImag.length > 0) {
@@ -593,19 +702,89 @@ export default function App() {
         }
       }
     },
-    [dataset, pushToast, t]
+    [pushToast, t]
   );
 
-  const handleLoadDemo = (demoId: string) => {
-    const demo = getDemoDataset(demoId);
-    setDataset(demo);
-    setInspectorTab('overview');
-    setSelectedVibModeIndex(null);
-    setVibPlaying(false);
-    setVibStaticArrows(false);
-    setDemoMenuOpen(false);
-    pushToast(t('toast.demoLoaded', { name: localizeDemoName(demoId, activeLocale) }), 'info');
-  };
+  const handleLoadDemo = useCallback(
+    (demoId: string) => {
+      const demo = getDemoDataset(demoId);
+      const useTabs = enableTabsRef.current;
+      const autoHomo = autoRenderHomoRef.current;
+      const currentTabs = tabsRef.current;
+
+      if (useTabs) {
+        const existing = currentTabs.find((tab) => tab.dataset.id === demo.id);
+        if (existing) {
+          activeTabIdRef.current = existing.id;
+          setActiveTabId(existing.id);
+        } else {
+          const newTab = createTabSession(demo, autoHomo);
+          const nextTabs = [...currentTabs, newTab];
+          tabsRef.current = nextTabs;
+          activeTabIdRef.current = newTab.id;
+          setTabs(nextTabs);
+          setActiveTabId(newTab.id);
+        }
+      } else {
+        for (const oldTab of currentTabs) {
+          if (oldTab.dataset.id !== demo.id) {
+            orbitalEngine.evictCacheByPrefix(`${oldTab.dataset.id}:`);
+          }
+        }
+        const singleTab = createTabSession(demo, autoHomo);
+        tabsRef.current = [singleTab];
+        activeTabIdRef.current = singleTab.id;
+        setTabs([singleTab]);
+        setActiveTabId(singleTab.id);
+      }
+
+      setOptPlaying(false);
+      setSelectedAtoms([]);
+      setInspectorTab('overview');
+      setDemoMenuOpen(false);
+      pushToast(t('toast.demoLoaded', { name: localizeDemoName(demoId, activeLocale) }), 'info');
+    },
+    [activeLocale, pushToast, t]
+  );
+
+  const handleSelectTab = useCallback((tabId: string) => {
+    if (tabId === activeTabIdRef.current) return;
+    setOptPlaying(false);
+    setSelectedAtoms([]);
+    activeTabIdRef.current = tabId;
+    setActiveTabId(tabId);
+  }, []);
+
+  const handleCloseTab = useCallback((tabId: string) => {
+    const currentTabs = tabsRef.current;
+    const idx = currentTabs.findIndex((tab) => tab.id === tabId);
+    if (idx < 0) return;
+
+    const closing = currentTabs[idx];
+    const nextTabs = currentTabs.filter((tab) => tab.id !== tabId);
+    if (!nextTabs.some((tab) => tab.dataset.id === closing.dataset.id)) {
+      orbitalEngine.evictCacheByPrefix(`${closing.dataset.id}:`);
+    }
+
+    tabsRef.current = nextTabs;
+    setTabs(nextTabs);
+
+    if (tabId === activeTabIdRef.current) {
+      setOptPlaying(false);
+      setSelectedAtoms([]);
+      if (nextTabs.length === 0) {
+        activeTabIdRef.current = null;
+        setActiveTabId(null);
+        setOrbitalGrid(null);
+        setIsoStats(null);
+        setInspectorTab('overview');
+      } else {
+        const neighbor = nextTabs[Math.min(idx, nextTabs.length - 1)];
+        activeTabIdRef.current = neighbor.id;
+        setActiveTabId(neighbor.id);
+      }
+    }
+  }, []);
 
   // Auto-fallback to Overview if the active tab is not available for the current dataset
   useEffect(() => {
@@ -666,15 +845,16 @@ export default function App() {
   );
 
   const handleClearCanvas = () => {
-    setDataset(null);
+    orbitalEngine.clearCache();
+    tabsRef.current = [];
+    activeTabIdRef.current = null;
+    setTabs([]);
+    setActiveTabId(null);
     setOrbitalGrid(null);
-    setSelectedOrbitalKey(null);
     setIsoStats(null);
+    setOptPlaying(false);
     setSelectedAtoms([]);
     setAtomOverlayMode('none');
-    setSelectedVibModeIndex(null);
-    setVibPlaying(false);
-    setVibStaticArrows(false);
     setInspectorTab('overview');
     pushToast(t('toast.canvasCleared'), 'info');
   };
@@ -687,42 +867,49 @@ export default function App() {
   const handleSelectVibMode = useCallback(
     (mode: VibrationalMode | null) => {
       if (!mode) {
-        setSelectedVibModeIndex(null);
-        setVibPlaying(false);
-        setVibStaticArrows(false);
+        updateActiveTab((tab) => ({
+          ...tab,
+          selectedVibModeIndex: null,
+          vibPlaying: false,
+          vibStaticArrows: false,
+        }));
         return;
       }
       // Vibrations are defined around the equilibrium geometry (last opt step)
       setOptPlaying(false);
-      if (dataset && dataset.optimizationSteps.length > 0) {
-        setOptStepIndex(dataset.optimizationSteps.length - 1);
-      }
-      setSelectedVibModeIndex(mode.mode);
-      if (mode.displacements && mode.displacements.length > 0) {
-        setVibPlaying(!vibStaticArrows);
-      } else {
-        setVibPlaying(false);
-      }
+      updateActiveTab((tab) => ({
+        ...tab,
+        optStepIndex:
+          tab.dataset.optimizationSteps.length > 0
+            ? tab.dataset.optimizationSteps.length - 1
+            : tab.optStepIndex,
+        selectedVibModeIndex: mode.mode,
+        vibPlaying:
+          mode.displacements && mode.displacements.length > 0 ? !tab.vibStaticArrows : false,
+      }));
     },
-    [dataset, vibStaticArrows]
+    [updateActiveTab]
   );
 
   const handleToggleVibPlaying = useCallback(() => {
-    if (vibStaticArrows) {
-      setVibStaticArrows(false);
-      setVibPlaying(true);
-    } else {
-      setVibPlaying((v) => !v);
-    }
-  }, [vibStaticArrows]);
+    updateActiveTab((tab) => {
+      if (tab.vibStaticArrows) {
+        return { ...tab, vibStaticArrows: false, vibPlaying: true };
+      }
+      return { ...tab, vibPlaying: !tab.vibPlaying };
+    });
+  }, [updateActiveTab]);
 
   const handleToggleVibStaticArrows = useCallback(() => {
-    setVibStaticArrows((prev) => {
-      const next = !prev;
-      if (next) setVibPlaying(false);
-      return next;
+    updateActiveTab((tab) => {
+      const next = !tab.vibStaticArrows;
+      return {
+        ...tab,
+        vibStaticArrows: next,
+        vibPlaying: next ? false : tab.vibPlaying,
+      };
     });
-  }, []);
+  }, [updateActiveTab]);
 
   const handleSetGibbsReference = useCallback(() => {
     if (!dataset || dataset.gibbsEnergyEh === undefined) return;
@@ -750,13 +937,19 @@ export default function App() {
     pushToast(t('toast.gibbsRefCleared'), 'info');
   }, [pushToast, t]);
 
-  const handleSelectOrbital = (mo: MolecularOrbital) => {
-    setSelectedOrbitalKey(`${mo.spin}-${mo.index}`);
-    setShowOrbital(true);
-    if (!mo.cubeGrid && (!dataset?.basisSet || !mo.coefficients)) {
-      pushToast(t('toast.noMoCoeffs'), 'info');
-    }
-  };
+  const handleSelectOrbital = useCallback(
+    (mo: MolecularOrbital) => {
+      updateActiveTab((tab) => ({
+        ...tab,
+        selectedOrbitalKey: `${mo.spin}-${mo.index}`,
+        showOrbital: true,
+      }));
+      if (!mo.cubeGrid && (!dataset?.basisSet || !mo.coefficients)) {
+        pushToast(t('toast.noMoCoeffs'), 'info');
+      }
+    },
+    [dataset, pushToast, t, updateActiveTab]
+  );
 
   const handleToggleAtomSelect = useCallback((atomIdx: number) => {
     setSelectedAtoms((prev) => {
@@ -1035,6 +1228,17 @@ export default function App() {
         </div>
       </header>
 
+      {/* Dedicated molecule tab strip immediately below top bar (hidden on weak systems or empty canvas) */}
+      {savedSettings.enableTabs && tabs.length > 0 && (
+        <MoleculeTabBar
+          tabs={tabs}
+          activeTabId={activeTabId}
+          onSelectTab={handleSelectTab}
+          onCloseTab={handleCloseTab}
+          onOpenFile={() => fileInputRef.current?.click()}
+        />
+      )}
+
       {/* Main split workspace: collapsible academic inspector + full-bleed 3D stage */}
       <main className="relative flex-1 flex min-h-0 overflow-hidden">
         {inspectorOpen ? (
@@ -1044,11 +1248,13 @@ export default function App() {
             onTabChange={setInspectorTab}
             onCollapse={() => setInspectorOpen(false)}
             activeSpin={activeSpin}
-            onSpinChange={setActiveSpin}
+            onSpinChange={(spin) => updateActiveTab((tab) => ({ ...tab, activeSpin: spin }))}
             selectedOrbitalKey={selectedOrbitalKey}
             onSelectOrbital={handleSelectOrbital}
             showOrbital={showOrbital}
-            onToggleShowOrbital={() => setShowOrbital((v) => !v)}
+            onToggleShowOrbital={() =>
+              updateActiveTab((tab) => ({ ...tab, showOrbital: !tab.showOrbital }))
+            }
             orbitalGrid={orbitalGrid}
             isComputingOrbital={isComputingOrbital}
             isoStats={isoStats}
@@ -1066,19 +1272,25 @@ export default function App() {
             optStepIndex={optStepIndex}
             onOptStepChange={(idx) => {
               setOptPlaying(false);
-              setOptStepIndex(idx);
-              setSelectedVibModeIndex(null);
-              setVibPlaying(false);
-              setVibStaticArrows(false);
+              updateActiveTab((tab) => ({
+                ...tab,
+                optStepIndex: idx,
+                selectedVibModeIndex: null,
+                vibPlaying: false,
+                vibStaticArrows: false,
+              }));
             }}
             optPlaying={optPlaying}
             onToggleOptPlaying={() => {
               setOptPlaying((v) => {
                 const next = !v;
                 if (next) {
-                  setSelectedVibModeIndex(null);
-                  setVibPlaying(false);
-                  setVibStaticArrows(false);
+                  updateActiveTab((tab) => ({
+                    ...tab,
+                    selectedVibModeIndex: null,
+                    vibPlaying: false,
+                    vibStaticArrows: false,
+                  }));
                 }
                 return next;
               });
@@ -1108,9 +1320,11 @@ export default function App() {
             vibPlaying={vibPlaying}
             onToggleVibPlaying={handleToggleVibPlaying}
             vibAmplitudeMode={vibAmplitudeMode}
-            onVibAmplitudeModeChange={setVibAmplitudeMode}
+            onVibAmplitudeModeChange={(mode) =>
+              updateActiveTab((tab) => ({ ...tab, vibAmplitudeMode: mode }))
+            }
             vibScale={vibScale}
-            onVibScaleChange={setVibScale}
+            onVibScaleChange={(scale) => updateActiveTab((tab) => ({ ...tab, vibScale: scale }))}
             vibStaticArrows={vibStaticArrows}
             onToggleVibStaticArrows={handleToggleVibStaticArrows}
             uvVisBroadeningUnit={uvVisBroadeningUnit}
@@ -1211,9 +1425,11 @@ export default function App() {
             playing={vibPlaying}
             onTogglePlaying={handleToggleVibPlaying}
             amplitudeMode={vibAmplitudeMode}
-            onAmplitudeModeChange={setVibAmplitudeMode}
+            onAmplitudeModeChange={(mode) =>
+              updateActiveTab((tab) => ({ ...tab, vibAmplitudeMode: mode }))
+            }
             scale={vibScale}
-            onScaleChange={setVibScale}
+            onScaleChange={(scale) => updateActiveTab((tab) => ({ ...tab, vibScale: scale }))}
             staticArrows={vibStaticArrows}
             onToggleStaticArrows={handleToggleVibStaticArrows}
             onClose={() => handleSelectVibMode(null)}

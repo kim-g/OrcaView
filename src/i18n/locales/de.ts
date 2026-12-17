@@ -543,4 +543,12 @@ export const de: TranslationDict = {
   'orbitalCalc.readyStatus': 'MO #{index} ({role}) · {ev} eV · Gitter bereit',
   'orbitalCalc.cubeStatus': 'Vorberechnetes .cube-Volumengitter',
   'orbitalCalc.missingStatus': 'Keine MO-Koeffizienten (!PrintBasis !PrintMOs, .json oder .molden)',
+
+  'tabs.barAria': 'Geöffnete Molekül-Tabs',
+  'tabs.closeTab': 'Tab schließen',
+  'tabs.addFile': 'Weitere Verbindung in neuem Tab öffnen',
+  'tabs.count': '{count} offen',
+  'settings.disableTabs': 'Tabs deaktivieren (für schwache Systeme)',
+  'settings.disableTabsDesc': 'Einzelfenster-Modus: Neue Dateien ersetzen das aktuelle Molekül zur Speichereinsparung.',
+  'toast.tabsCollapsed': 'Tabs deaktiviert — Hintergrundmoleküle wurden zur Speicherentlastung geschlossen.',
 };

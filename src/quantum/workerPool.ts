@@ -22,6 +22,14 @@ class OrbitalComputeEngine {
     this.cache.clear();
   }
 
+  evictCacheByPrefix(prefix: string) {
+    for (const key of Array.from(this.cache.keys())) {
+      if (key.startsWith(prefix)) {
+        this.cache.delete(key);
+      }
+    }
+  }
+
   getCacheSize(): number {
     return this.cache.size;
   }

@@ -550,4 +550,13 @@ export const ru: TranslationDict = {
   'orbitalCalc.readyStatus': 'МО #{index} ({role}) · {ev} эВ · геометрия построена',
   'orbitalCalc.cubeStatus': 'Готовая объёмная сетка .cube',
   'orbitalCalc.missingStatus': 'Нет коэффициентов МО (!PrintBasis !PrintMOs, .json или .molden)',
+
+  // Вкладки молекул и режим для слабых систем
+  'tabs.barAria': 'Открытые вкладки молекул',
+  'tabs.closeTab': 'Закрыть вкладку',
+  'tabs.addFile': 'Открыть ещё соединение в новой вкладке',
+  'tabs.count': 'Вкладок: {count}',
+  'settings.disableTabs': 'Отключить вкладки (для слабых систем)',
+  'settings.disableTabsDesc': 'Режим одного окна: новое соединение заменяет текущее для экономии памяти.',
+  'toast.tabsCollapsed': 'Вкладки отключены — фоновые соединения закрыты для экономии памяти.',
 };

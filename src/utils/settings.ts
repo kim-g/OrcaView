@@ -37,6 +37,7 @@ export function getFactorySettings(): AppSettings {
     exportLanguage: 'ui',
     startupMode: 'demo-formaldehyde',
     autoRenderHomo: true,
+    enableTabs: true,
     moleculeStyle: 'ball-and-stick',
     showAtomLabels: false,
     labelFixedSize: true,
